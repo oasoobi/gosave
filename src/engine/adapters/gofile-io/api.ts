@@ -1,0 +1,44 @@
+export interface GoFileItem {
+  canAccess: boolean;
+  id: string;
+  parentFolder: string;
+  type: "file" | "folder";
+  name: string;
+  createTime: number;
+  modTime: number;
+  code: string;
+  size?: number;
+  downloadCount?: number;
+  md5?: string;
+  mimetype?: string;
+  servers?: string[];
+  serverSelected?: string;
+  link?: string;
+  thumbnail?: string;
+}
+
+export interface GoFileResponse {
+  status: string;
+  data: {
+    canAccess: boolean;
+    id: string;
+    type: "file" | "folder";
+    name: string;
+    code: string;
+    children: Record<string, GoFileItem>;
+  };
+  metadata: {
+    totalCount: number;
+    totalPages: number;
+    page: number;
+    pageSize: number;
+    hasNextPage: boolean;
+  };
+}
+
+interface GoFileAccountResponse {
+  status: string;
+  data: {
+    token: string;
+  };
+}
