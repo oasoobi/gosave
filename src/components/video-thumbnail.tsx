@@ -1,97 +1,81 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 import { useVideoPlayer } from "expo-video";
-import type { VideoThumbnail as VideoThumbnailType } from "expo-video";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 
 type Props = {
   uri: string;
   width?: number;
   height?: number;
-  onGenerated?: (
-    uri: string,
-    width: number,
-    height: number
-  ) => void;
+  onGenerated?: (uri: string, width: number, height: number) => void;
 };
 
 export function VideoThumbnail({
   uri,
   width = 56,
   height = 56,
-  onGenerated
+  onGenerated,
 }: Props) {
-  const player = useVideoPlayer(uri);
-  const [thumbnail, setThumbnail] =
-    useState<VideoThumbnailType | null>(null);
+  // 生成専用なので、最初から無音・停止状態にしておく
+  const player = useVideoPlayer(uri, (p) => {
+    p.muted = true;
+    p.volume = 0;
+    p.loop = false;
+    p.pause();
+  });
+
+  const [thumbUri, setThumbUri] = useState<string | null>(null);
+
+  // 親の再レンダリングで effect が走り直さないよう ref で持つ
+  const onGeneratedRef = useRef(onGenerated);
+  onGeneratedRef.current = onGenerated;
 
   useEffect(() => {
     let cancelled = false;
-    let generated = false;
+    let started = false;
 
     const generate = async () => {
-      if (generated) return;
-      generated = true;
+      if (started) return;
+      started = true;
 
       try {
-        const result = await player.generateThumbnailsAsync([1]);
+        const [thumb] = await player.generateThumbnailsAsync([1]);
+        if (cancelled || !thumb) return;
 
-        if (!cancelled && result.length > 0) {
-          const thumbnail = result[0];
+        const image = await ImageManipulator.manipulate(thumb).renderAsync();
+        const file = await image.saveAsync({
+          compress: 0.9,
+          format: SaveFormat.JPEG,
+        });
+        if (cancelled) return;
 
-          setThumbnail(thumbnail);
-
-          const imageRef = await ImageManipulator
-            .manipulate(thumbnail)
-            .renderAsync();
-
-          const file = await imageRef.saveAsync({
-            compress: 0.9,
-            format: SaveFormat.JPEG,
-          });
-
-          onGenerated?.(
-            file.uri,
-            thumbnail.width,
-            thumbnail.height
-          );
-
-          if (!cancelled) {
-            onGenerated?.(file.uri);
-          }
-        }
+        setThumbUri(file.uri);
+        onGeneratedRef.current?.(file.uri, file.width, file.height);
       } catch (error) {
         console.warn("Thumbnail generation failed:", error);
       }
     };
 
-    const subscription = player.addListener(
-      "statusChange",
-      ({ status }) => {
-        if (status === "readyToPlay") {
-          void generate();
-        }
-      }
-    );
+    const subscription = player.addListener("statusChange", ({ status }) => {
+      if (status === "readyToPlay") void generate();
+    });
 
-    // 既に読み込み済みの場合
-    if (player.status === "readyToPlay") {
-      void generate();
-    }
+    // すでに読み込み済みの場合
+    if (player.status === "readyToPlay") void generate();
 
     return () => {
       cancelled = true;
       subscription.remove();
+      player.pause();
     };
   }, [player]);
 
-
   return (
     <View style={[styles.container, { width, height }]}>
-      {thumbnail && (
+      {thumbUri && (
         <Image
-          source={thumbnail}
+          source={{ uri: thumbUri }}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
         />

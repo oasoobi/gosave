@@ -7,14 +7,24 @@ import {
   StyleSheet,
   View,
   Pressable,
+  useWindowDimensions,
 } from 'react-native';
 import {
   Host,
   ContextMenu,
   Button,
+  Picker,
+  Text as SwiftText
 } from "@expo/ui/swift-ui";
+import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { RNHostView } from "@expo/ui/swift-ui";
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  addHistory,
+  clearHistory,
+  loadHistory,
+  removeHistory,
+} from "@/lib/link-history";
 import Animated, {
   useAnimatedKeyboard,
   useAnimatedStyle,
@@ -35,7 +45,11 @@ import { Asset, requestPermissionsAsync } from "expo-media-library";
 import * as Sharing from "expo-sharing";
 import { VideoPlayerModal } from "@/components/video-player-modal";
 
+type ViewMode = "list" | "grid";
+
 const INPUT_HEIGHT = 44;
+const GRID_GAP = 8;
+const CONTENT_WIDTH_RATIO = 0.94; // styles.results の width "94%" と合わせる
 
 function fitImageSize(
   width: number,
@@ -65,6 +79,14 @@ export default function HomeScreen() {
   const [previewSizes, setPreviewSizes] = useState<
     Record<string, { width: number; height: number }>
     >({});
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const { width: windowWidth } = useWindowDimensions();
+
+  const tileWidth = Math.floor(
+    (windowWidth * CONTENT_WIDTH_RATIO - GRID_GAP) / 2
+  );
+  const tileHeight = Math.round((tileWidth * 9) / 16);
+
   const updatePreviewSize = (
     id: string,
     width: number,
@@ -77,6 +99,12 @@ export default function HomeScreen() {
   };
   const [selectedItem, setSelectedItem] =
     useState<ScrapedItem | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  const [inputFocused, setInputFocused] = useState(false);
+
+  useEffect(() => {
+    loadHistory().then(setHistory);
+  }, []);
 
   const safeAreaInsets = useSafeAreaInsets();
   const theme = useTheme();
@@ -91,11 +119,13 @@ export default function HomeScreen() {
     bottom: Math.max(restingBottom, keyboard.height.value + Spacing.two),
   }));
 
-  const handleSubmit = async () => {
-    const input = value.trim();
+  const handleSubmit = async (override?: string) => {
+    const input = (override ?? value).trim();
 
     if (!input || loading) return;
 
+    setValue(input);
+    setInputFocused(false);
     Keyboard.dismiss();
     setLoading(true);
     setError(null);
@@ -108,6 +138,9 @@ export default function HomeScreen() {
 
       if (result.items.length === 0) {
         setError("動画が見つかりませんでした");
+      } else {
+        // 成功したリンクだけ履歴に残す
+        setHistory(await addHistory(history, input));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "取得に失敗しました");
@@ -116,15 +149,24 @@ export default function HomeScreen() {
     }
   };
 
-  const renderItem = ({ item }: { item: ScrapedItem }) => (
-  <Pressable
-      style={styles.row}
-      onPress={() => {
-        if (item.mediaUrl) {
-          setSelectedItem(item);
-        }
-      }}
-    ><View style={styles.row}>
+  const openItem = (item: ScrapedItem) => {
+    if (item.mediaUrl) setSelectedItem(item);
+  };
+
+  const renderThumbnail = (
+    item: ScrapedItem,
+    size: { width: number; height: number },
+    radius: number
+  ) => {
+    const thumbStyle = {
+      width: size.width,
+      height: size.height,
+      borderRadius: radius,
+      backgroundColor: "rgba(128,128,128,0.2)",
+      overflow: "hidden" as const,
+    };
+
+    return (
       <Host matchContents>
         <ContextMenu>
           <ContextMenu.Trigger>
@@ -132,12 +174,20 @@ export default function HomeScreen() {
               {item.image ? (
                 <Image
                   source={{ uri: item.image }}
-                  style={styles.thumb}
+                  style={thumbStyle}
+                  resizeMode="cover"
                 />
               ) : item.mediaUrl ? (
-                <VideoThumbnail uri={item.mediaUrl} />
+                <VideoThumbnail
+                  uri={item.mediaUrl}
+                  style={thumbStyle}
+                  onGenerated={(generatedUri, w, h) => {
+                    setGeneratedImages((prev) => ({ ...prev, [item.id]: generatedUri }));
+                    updatePreviewSize(item.id, w, h);
+                  }}
+                />
               ) : (
-                <View style={styles.thumb} />
+                <View style={thumbStyle} />
               )}
             </RNHostView>
           </ContextMenu.Trigger>
@@ -145,18 +195,14 @@ export default function HomeScreen() {
           <ContextMenu.Preview>
             <RNHostView matchContents>
               {(() => {
-                const size = previewSizes[item.id] ?? {
-                  width: 300,
-                  height: 300,
-                };
-
+                const previewSize = previewSizes[item.id] ?? { width: 300, height: 300 };
                 const uri = item.image ?? generatedImages[item.id];
 
                 return (
                   <View
                     style={{
-                      width: size.width,
-                      height: size.height,
+                      width: previewSize.width,
+                      height: previewSize.height,
                       backgroundColor: "#111",
                       borderRadius: 20,
                       overflow: "hidden",
@@ -167,22 +213,6 @@ export default function HomeScreen() {
                         source={{ uri }}
                         style={StyleSheet.absoluteFill}
                         resizeMode="contain"
-                      />
-                    ) : item.mediaUrl ? (
-                      <VideoThumbnail
-                        uri={item.mediaUrl}
-                        width={300}
-                        height={400}
-                        onGenerated={(generatedUri, width, height) => {
-                          setGeneratedImages((prev) => ({
-                            ...prev,
-                            [item.id]: generatedUri,
-                          }));
-
-                          if (width && height) {
-                            updatePreviewSize(item.id, width, height);
-                          }
-                        }}
                       />
                     ) : null}
                   </View>
@@ -224,16 +254,36 @@ export default function HomeScreen() {
           </ContextMenu.Items>
         </ContextMenu>
       </Host>
+    );
+  };
 
-      <View style={styles.rowText}>
-        <ThemedText numberOfLines={2}>{item.title}</ThemedText>
-        <ThemedText style={styles.rowSub}>
-          {item.mediaUrl ? "動画URLあり" : "動画URLなし"}
-        </ThemedText>
-      </View>
-      </View>
-    </Pressable>
-  );
+  const renderItem = ({ item }: { item: ScrapedItem }) => {
+    if (viewMode === "grid") {
+      return (
+        <Pressable
+          style={{ width: tileWidth, marginBottom: GRID_GAP * 2 }}
+          onPress={() => openItem(item)}
+        >
+          {renderThumbnail(item, { width: tileWidth, height: tileHeight }, 14)}
+          <ThemedText numberOfLines={2} style={styles.tileTitle}>
+            {item.title}
+          </ThemedText>
+        </Pressable>
+      );
+    }
+
+    return (
+      <Pressable style={styles.row} onPress={() => openItem(item)}>
+        {renderThumbnail(item, { width: 56, height: 56 }, 8)}
+        <View style={styles.rowText}>
+          <ThemedText numberOfLines={2}>{item.title}</ThemedText>
+          <ThemedText style={styles.rowSub}>
+            {item.mediaUrl ? "動画URLあり" : "動画URLなし"}
+          </ThemedText>
+        </View>
+      </Pressable>
+    );
+  };
 
   async function getImageFile(uri?: string | null) {
     if (!uri) {
@@ -318,15 +368,31 @@ export default function HomeScreen() {
         )}
 
         {!loading && !error && items.length > 0 && (
-          <ThemedText style={styles.rowSub}>{items.length}件</ThemedText>
+          <View style={styles.resultsHeader}>
+            <ThemedText style={styles.rowSub}>{items.length}件</ThemedText>
+
+            <Host style={styles.modePicker}>
+              <Picker
+                modifiers={[pickerStyle("segmented")]}
+                selection={viewMode}
+                onSelectionChange={(selection) => setViewMode(selection as ViewMode)}
+              >
+                <SwiftText modifiers={[tag("list")]}>リスト</SwiftText>
+                <SwiftText modifiers={[tag("grid")]}>タイル</SwiftText>
+              </Picker>
+            </Host>
+          </View>
         )}
 
         <FlatList
+          key={viewMode}
           data={items}
+          numColumns={viewMode === "grid" ? 2 : 1}
+          columnWrapperStyle={viewMode === "grid" ? { gap: GRID_GAP } : undefined}
           keyExtractor={(item, index) => `${item.id}-${index}`}
           renderItem={renderItem}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
           contentContainerStyle={{
             paddingBottom: restingBottom + INPUT_HEIGHT + Spacing.four,
           }}
@@ -335,6 +401,43 @@ export default function HomeScreen() {
 
       {/* Bottom Search */}
       <Animated.View style={[styles.bottomContainer, bottomStyle]}>
+        {inputFocused && history.length > 0 && (
+          <GlassView glassEffectStyle="regular" style={styles.historyPanel}>
+            <View style={styles.historyHeader}>
+              <ThemedText style={styles.rowSub}>履歴</ThemedText>
+              <Pressable
+                hitSlop={8}
+                onPress={async () => setHistory(await clearHistory())}
+              >
+                <ThemedText style={styles.rowSub}>すべて削除</ThemedText>
+              </Pressable>
+            </View>
+            <FlatList
+              data={history}
+              keyExtractor={(url) => url}
+              keyboardShouldPersistTaps="always"
+              style={{ maxHeight: 220 }}
+              renderItem={({ item: url }) => (
+                <View style={styles.historyRow}>
+                  <Pressable
+                    style={{ flex: 1 }}
+                    onPress={() => handleSubmit(url)}
+                  >
+                    <ThemedText numberOfLines={1} style={styles.historyText}>
+                      {url}
+                    </ThemedText>
+                  </Pressable>
+                  <Pressable
+                    hitSlop={8}
+                    onPress={async () => setHistory(await removeHistory(history, url))}
+                  >
+                    <ThemedText style={styles.rowSub}>✕</ThemedText>
+                  </Pressable>
+                </View>
+              )}
+            />
+          </GlassView>
+        )}
         <GlassView
           glassEffectStyle="regular"
           isInteractive
@@ -343,12 +446,14 @@ export default function HomeScreen() {
           <ThemedTextInput
             value={value}
             onChangeText={setValue}
-            onSubmitEditing={handleSubmit}
+            onSubmitEditing={() => handleSubmit()}
             placeholder="Gofileのリンクを入力..."
             clearButtonMode="while-editing"
             returnKeyType="done"
             autoCapitalize="none"
             autoCorrect={false}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
             style={styles.input}
           />
         </GlassView>
@@ -377,6 +482,12 @@ const styles = StyleSheet.create({
     width: "94%",
     marginTop: Spacing.two,
   },
+  resultsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 6,
+  },
   status: {
     paddingVertical: Spacing.two,
   },
@@ -386,12 +497,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 8,
   },
-  thumb: {
-    width: 56,
-    height: 56,
-    borderRadius: 8,
-    backgroundColor: 'rgba(128,128,128,0.2)',
-  },
   rowText: {
     flex: 1,
     gap: 2,
@@ -399,6 +504,10 @@ const styles = StyleSheet.create({
   rowSub: {
     fontSize: 12,
     opacity: 0.6,
+  },
+  tileTitle: {
+    fontSize: 13,
+    marginTop: 6,
   },
   bottomContainer: {
     position: 'absolute',
@@ -419,5 +528,30 @@ const styles = StyleSheet.create({
     width: "100%",
     fontSize: 16,
     backgroundColor: 'transparent',
+  },
+  historyPanel: {
+    width: "100%",
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    marginBottom: Spacing.two,
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingBottom: 6,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  historyText: {
+    fontSize: 14,
+  },
+  modePicker: {
+    width: 112,
+    height: 32,
   },
 });

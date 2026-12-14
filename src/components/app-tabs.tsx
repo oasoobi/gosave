@@ -27,14 +27,6 @@ export default function AppTabs() {
           renderingMode="template"
         />
       </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="uploads">
-        <NativeTabs.Trigger.Label>アップロード</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf={"square.and.arrow.up.fill"}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
     </NativeTabs>
   );
 }
