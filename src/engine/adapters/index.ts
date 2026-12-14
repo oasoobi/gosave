@@ -33,6 +33,7 @@ import { gofileCeoAdapter } from "./gofile-ceo";
 import { tweetplayComAdapter } from "./tweetplay-com";
 import { doughfileLolAdapter } from "./doughfile-lol";
 import { gofileHomesAdapter } from "./gofile-homes";
+import { gofilePressAdapter } from "./gofile-press";
 
 export const allAdapters: ScraperAdapter[] = [
   gigafileInAdapter,
@@ -66,7 +67,8 @@ export const allAdapters: ScraperAdapter[] = [
   gofileCeoAdapter,
   tweetplayComAdapter,
   doughfileLolAdapter,
-  gofileHomesAdapter
+  gofileHomesAdapter,
+  gofilePressAdapter
 ];
 
 export function registerAllAdapters(registry: AdapterRegistry): void {
