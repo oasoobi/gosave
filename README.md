@@ -25,6 +25,10 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Unsigned iOS IPA
+
+The **Build unsigned iOS IPA** GitHub Actions workflow runs on pushes to `main` or `master`, and can also be started manually. Download the `gofilesave-unsigned-ipa` artifact from the completed workflow, then use a sideloading tool to sign and install it. The IPA is not signed by GitHub Actions.
+
 ## Get a fresh project
 
 When you're ready, run:
