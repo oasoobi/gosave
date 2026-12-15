@@ -35,7 +35,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedTextInput } from "@/components/themed-text-input";
-import type { ScrapedItem } from "@/engine/types";
+import type { ScrapedItem, ScraperAdapter } from "@/engine/types";
 import { engine, webViewLoader } from "@/scraper";
 import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
 import { VideoThumbnail } from "@/components/video-thumbnail";
@@ -44,6 +44,8 @@ import { File, Paths } from "expo-file-system";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
 import * as Sharing from "expo-sharing";
 import { VideoPlayerModal } from "@/components/video-player-modal";
+import { NoAdapterError } from "@/engine/errors";
+import { chooseAdapter } from "@/lib/choose-adapter";
 
 type ViewMode = "list" | "grid";
 
@@ -132,13 +134,28 @@ export default function HomeScreen() {
     setItems([]);
 
     try {
-      const result = await engine.scrape(input);
+      let adapter: ScraperAdapter | undefined;
+      let result;
+
+      try {
+        result = await engine.scrape(input);
+      } catch (e) {
+        if (!(e instanceof NoAdapterError)) throw e;
+
+        const chosen = await chooseAdapter(e.hostname);
+        if (!chosen) return; // キャンセル（finally で loading は戻る）
+
+        adapter = chosen;
+        result = await engine.scrape(input, { adapter });
+      }
 
       setItems(result.items);
 
       if (result.items.length === 0) {
         setError("動画が見つかりませんでした");
       } else {
+        // 手動選択で成功したアダプタは、アプリ起動中は使い回す
+        if (adapter) engine.registerAdapter(adapter);
         // 成功したリンクだけ履歴に残す
         setHistory(await addHistory(history, input));
       }

@@ -39,6 +39,8 @@ export interface ScraperAdapter {
   name: string;
   mode: "auto" | "fetch" | "webview";
   webview?: WebViewRequirements;
+  /** このアダプタのfetch時だけ追加するヘッダ（Engine全体のheadersより優先） */
+  headers?: Record<string, string>;
 
   resolveDownloadUrl: DownloadResolver;
 

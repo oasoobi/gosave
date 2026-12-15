@@ -1,5 +1,6 @@
 import { AdapterRegistry } from "./registry";
 import { Fetcher } from "./fetcher";
+import { NoAdapterError } from "./errors";
 import type { FetchOptions } from "./fetcher";
 import type { WebViewLoader } from "./webview-loader";
 import type {
@@ -15,6 +16,11 @@ export interface ScraperEngineOptions {
   webViewLoader?: WebViewLoader;
 }
 
+export interface ScrapeOptions {
+  /** レジストリを使わず、このアダプタで取得する（未対応サイトの手動選択用） */
+  adapter?: ScraperAdapter;
+}
+
 export class ScraperEngine {
   private readonly registry: AdapterRegistry;
   private readonly fetcher: Fetcher;
@@ -28,9 +34,12 @@ export class ScraperEngine {
     this.webViewLoader = options.webViewLoader;
   }
 
-  async scrape(input: string | URL): Promise<ScrapeResult> {
+  async scrape(
+    input: string | URL,
+    options: ScrapeOptions = {},
+  ): Promise<ScrapeResult> {
     const url = this.toUrl(input);
-    const adapter = this.getAdapter(url);
+    const adapter = options.adapter ?? this.getAdapter(url);
     const document = await this.load(adapter, url);
 
     const items = await adapter.extract(document);
@@ -40,6 +49,15 @@ export class ScraperEngine {
       items,
       scrapedAt: new Date().toISOString(),
     };
+  }
+
+  /** 実行中のみ有効なアダプタを追加する（同じhostnameが既にあれば何もしない） */
+  registerAdapter(adapter: ScraperAdapter): void {
+    const exists = this.registry
+      .getAll()
+      .some((a) => a.hostname === adapter.hostname);
+
+    if (!exists) this.registry.register(adapter);
   }
 
   resolveDownloadUrl(
@@ -64,7 +82,7 @@ export class ScraperEngine {
     const adapter = this.registry.resolve(url);
 
     if (!adapter) {
-      throw new Error(`No adapter found for ${url.hostname}`);
+      throw new NoAdapterError(url.hostname);
     }
 
     return adapter;
@@ -96,6 +114,12 @@ export class ScraperEngine {
     }
 
     // "auto" は現状 fetch として扱う
-    return this.fetcher.load(url, this.fetchOptions);
+    return this.fetcher.load(url, {
+      ...this.fetchOptions,
+      headers: {
+        ...this.fetchOptions.headers,
+        ...adapter.headers,
+      },
+    });
   }
 }

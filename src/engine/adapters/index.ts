@@ -34,6 +34,13 @@ import { tweetplayComAdapter } from "./tweetplay-com";
 import { doughfileLolAdapter } from "./doughfile-lol";
 import { gofileHomesAdapter } from "./gofile-homes";
 import { gofilePressAdapter } from "./gofile-press";
+import { videotwimgxComAdapter } from "./video-twimgx-com";
+import { twimgcdnvideyMeAdapter } from "./cdn-videy-me";
+import { gofileMovAdapter } from "./gofile-mov";
+import { twimgfileComAdapter } from "./twimgfile-com";
+import { gofileFyiAdapter } from "./gofile-fyi";
+import { duofileJpNetAdapter } from "./jp-net";
+import { video1twimgimageComAdapter } from "./video-twimg1-com";
 
 export const allAdapters: ScraperAdapter[] = [
   gigafileInAdapter,
@@ -68,7 +75,14 @@ export const allAdapters: ScraperAdapter[] = [
   tweetplayComAdapter,
   doughfileLolAdapter,
   gofileHomesAdapter,
-  gofilePressAdapter
+  gofilePressAdapter,
+  videotwimgxComAdapter,
+  twimgcdnvideyMeAdapter,
+  gofileMovAdapter,
+  twimgfileComAdapter,
+  gofileFyiAdapter,
+  duofileJpNetAdapter,
+  video1twimgimageComAdapter
 ];
 
 export function registerAllAdapters(registry: AdapterRegistry): void {
