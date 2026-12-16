@@ -3,9 +3,15 @@ import type { createLandPageClient } from "@/engine/clients/land-page";
 
 type LandPageClient = ReturnType<typeof createLandPageClient>;
 
+export interface LandPageExtractOptions {
+  pageSize?: number;
+  maxPages?: number;
+}
+
 export async function extractLandPage(
   url: URL,
   client: LandPageClient,
+  options: LandPageExtractOptions = {},
 ): Promise<ScrapedItem[]> {
   const match = url.pathname.match(/^\/([a-zA-Z0-9]+)\/?$/);
 
@@ -39,8 +45,11 @@ export async function extractLandPage(
   let files;
 
   try {
-    const listing = await client.getFileList(folderId);
-    files = listing.data.list.filter((item) => !item.isFolder);
+    const listing = await client.getAllFiles(folderId, {
+      pageSize: options.pageSize,
+      maxPages: options.maxPages,
+    });
+    files = listing.filter((item) => !item.isFolder);
   } catch (error) {
     // フォルダ一覧が取れなくても、開いた動画だけは返す
     if (current) return [current];
@@ -57,7 +66,7 @@ export async function extractLandPage(
 
   if (!current) return items;
 
-  // 一覧の1ページ目に開いた動画が含まれていない場合は、先頭に足す
+  // 一覧に開いた動画が含まれていない場合（maxPages で打ち切った場合など）は、先頭に足す
   const listed = files.some(
     (item) =>
       item.landingPage === netDiskInfo.landingPage ||

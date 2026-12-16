@@ -7,12 +7,16 @@ export interface LandPageAdapterConfig {
   name: string;
   apiBase: string;
   domain: string;
+  /** 一覧APIの1ページ件数（既定 20） */
+  pageSize?: number;
+  /** 取得ページ数の上限（既定 50） */
+  maxPages?: number;
 }
 
 export function createLandPageAdapter(
   config: LandPageAdapterConfig
 ): ScraperAdapter {
-  const { hostname, name, apiBase, domain } = config;
+  const { hostname, name, apiBase, domain, pageSize, maxPages } = config;
   const client = createLandPageClient({ apiBase, domain });
 
   return {
@@ -28,6 +32,9 @@ export function createLandPageAdapter(
       destination,
 
     extract: async (document) =>
-      extractLandPage(new URL(document.url), client),
+      extractLandPage(new URL(document.url), client, {
+        pageSize,
+        maxPages,
+      }),
   };
 }
