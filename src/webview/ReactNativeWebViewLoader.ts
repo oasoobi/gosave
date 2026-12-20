@@ -21,6 +21,18 @@ interface Pending {
 
 type JobListener = (job: WebViewJob | null) => void;
 
+/** 応答bodyの metadata.hasNextPage が true なら、続きのページが来る */
+function hasNextPage(body: string): boolean {
+  try {
+    const json = JSON.parse(body) as {
+      metadata?: { hasNextPage?: unknown };
+    };
+    return json?.metadata?.hasNextPage === true;
+  } catch {
+    return false;
+  }
+}
+
 export class ReactNativeWebViewLoader implements WebViewLoader {
   private nextId = 1;
   private queue: Promise<unknown> = Promise.resolve();
@@ -68,7 +80,8 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
         const pending = this.pending;
         if (!pending || pending.job.id !== job.id) return;
 
-        // 2xx以外の応答だけ取れていたら、それを渡して呼び出し側で判断させる
+        // 応答が1件でも取れていたら、それを渡して呼び出し側で判断させる
+        // (ページネーションの途中なら、Extractor側が取りこぼしとしてエラーにする)
         if (pending.responses.length > 0) {
           this.finish(job.id, null);
         } else {
@@ -116,6 +129,11 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
       cookie?: string;
     };
 
+    // 2xxが既に取れている状態で届いた非2xxは、ページ送りの失敗とみなす
+    const hadOk = pending.responses.some(
+      (r) => r.status >= 200 && r.status < 300,
+    );
+
     pending.responses.push({ url, status, body });
 
     // 応答を横取りした時点の document.cookie を保持する
@@ -124,6 +142,15 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
     }
 
     if (status >= 200 && status < 300) {
+      // 続きのページがある間は待つ。最後のページ(または metadata なし)で完了
+      if (!hasNextPage(body)) {
+        this.finish(jobId, null);
+      }
+      return;
+    }
+
+    if (hadOk) {
+      // 続きの取得に失敗。待ち続けず、取れた分を渡して呼び出し側で判断させる
       this.finish(jobId, null);
     }
   }

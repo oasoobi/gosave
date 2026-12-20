@@ -27,14 +27,16 @@ export interface GoFileResponse {
     code: string;
     children: Record<string, GoFileItem>;
   };
-  metadata: {
-    totalCount: number;
-    totalPages: number;
-    page: number;
-    pageSize: number;
-    hasNextPage: boolean;
-  };
+  metadata: GoFileMetadata
 }
+
+export type GoFileMetadata = {
+  totalCount: number;
+  totalPages: number;
+  page: number;
+  pageSize: number;
+  hasNextPage: boolean;
+};
 
 interface GoFileAccountResponse {
   status: string;
