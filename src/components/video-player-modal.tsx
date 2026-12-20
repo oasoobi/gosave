@@ -57,8 +57,6 @@ function GlassButton({
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Host, Image } from "@expo/ui/swift-ui";
-
 import type { ScrapedItem } from "@/engine/types";
 import {
   downloadMedia,
@@ -530,6 +528,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const sidePadding = isLandscape ? Math.max(insets.left, 28) : 20;
   const topOffset = isLandscape ? 12 : Math.max(insets.top, 12) + 8;
   const bottomOffset = isLandscape ? 24 : Math.max(insets.bottom) + 8;
+  const volumeBarWidth = isLandscape ? 180 : 190; // ← 追加
 
   const [volumeOpen, setVolumeOpen] = useState(false);
   const volumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -618,60 +617,64 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           <View pointerEvents="none" className="absolute inset-0 bg-black/30" />
 
           {/* Top left: close + action pill */}
-          <View
-            pointerEvents="box-none"
-            className="absolute flex-row items-center gap-3"
-            style={{ top: topOffset, left: sidePadding }}
-          >
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              className="h-12 w-12 rounded-[24px]"
+          {!volumeOpen && (
+            <View
+              className="absolute flex-row items-center gap-3"
+              style={{ top: topOffset, left: sidePadding }}
             >
-              <Pressable
-                onPress={handleClose}
-                className="flex-1 flex-row items-center justify-center"
+              <GlassView
+                glassEffectStyle="regular"
+                isInteractive
+                colorScheme="dark"
+                className="h-12 w-12 rounded-[24px]"
               >
-                <View className="h-[18px] w-[18px] items-center justify-center">
-                  <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
-                  <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
+                <Pressable
+                  onPress={handleClose}
+                  className="flex-1 flex-row items-center justify-center"
+                >
+                  <View className="h-[18px] w-[18px] items-center justify-center">
+                    <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
+                    <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
+                  </View>
+                </Pressable>
+              </GlassView>
+
+              <GlassView
+                glassEffectStyle="regular"
+                isInteractive
+                colorScheme="dark"
+                className="h-12 w-24 rounded-[24px]"
+              >
+                <View className="flex-1 flex-row">
+                  <Pressable
+                    onPress={handleDownload}
+                    disabled={downloading}
+                    className="flex-1 items-center justify-center"
+                  >
+                    {downloading ? (
+                      <ActivityIndicator color="white" />
+                    ) : (
+                      <Icon name="arrow.down.to.line" size={18} />
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleShare}
+                    disabled={sharing || downloading}
+                    className="flex-1 items-center justify-center"
+                  >
+                    {sharing ? (
+                      <ActivityIndicator color="white" />
+                    ) : (
+                      <Icon name="square.and.arrow.up" size={18} />
+                    )}
+                  </Pressable>
                 </View>
-              </Pressable>
-            </GlassView>
+              </GlassView>
+            </View>
+          )
+          }
 
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              colorScheme="dark"
-              className="h-12 w-24 rounded-[24px]"
-            >
-              <View className="flex-1 flex-row">
-                <Pressable
-                  onPress={handleDownload}
-                  disabled={downloading}
-                  className="flex-1 items-center justify-center"
-                >
-                  {downloading ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <Icon name="arrow.down.to.line" size={18} />
-                  )}
-                </Pressable>
-
-                <Pressable
-                  onPress={handleShare}
-                  disabled={sharing || downloading}
-                  className="flex-1 items-center justify-center"
-                >
-                  {sharing ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <Icon name="square.and.arrow.up" size={18} />
-                  )}
-                </Pressable>
-              </View>
-            </GlassView>
-          </View>
 
           {/* Top right: volume pill */}
           <GlassView
@@ -681,9 +684,9 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             className="absolute h-12 w-12 rounded-[24px]"
             style={{
               top: topOffset,
-              right: sidePadding + (volumeOpen ? (isLandscape ? 300 : 190) : 48) + 12,
+              right: sidePadding + (volumeOpen ? (isLandscape ? 180 : 190) : 48) + 12,
             }}
-          >
+            >
             <Pressable
               onPress={toggleOrientation}
               className="flex-1 items-center justify-center"
@@ -701,11 +704,13 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
           <GlassView
             glassEffectStyle="regular"
+            colorScheme="dark"
+            isInteractive
             className="absolute h-12 flex-row items-center gap-3 rounded-[24px]"
             style={{
               top: topOffset,
               right: sidePadding,
-              width: volumeOpen ? (isLandscape ? 300 : 190) : 48,
+              width: volumeOpen ? volumeBarWidth : 48,
               paddingHorizontal: volumeOpen ? 18 : 0,
               justifyContent: volumeOpen ? "flex-start" : "center",
             }}
