@@ -36,16 +36,19 @@ function GlassButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => ({
-        opacity: pressed ? 0.7 : 1,
-        transform: [{ scale: pressed ? 0.92 : 1 }],
-      })}
+      style={({ pressed }) => [
+        style,
+        {
+          opacity: pressed ? 0.7 : 1,
+          transform: [{ scale: pressed ? 0.92 : 1 }],
+        },
+      ]}
     >
       <GlassView
         glassEffectStyle="regular"
+        isInteractive
         colorScheme="dark"
         className={className}
-        style={style}
         pointerEvents="none"
       >
         <View className="flex-1 items-center justify-center">{children}</View>
@@ -528,7 +531,15 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const sidePadding = isLandscape ? Math.max(insets.left, 28) : 20;
   const topOffset = isLandscape ? 12 : Math.max(insets.top, 12) + 8;
   const bottomOffset = isLandscape ? 24 : Math.max(insets.bottom) + 8;
-  const volumeBarWidth = isLandscape ? 180 : 190; // ← 追加
+  const orientationButtonSize = 48;
+  const controlGap = 12;
+  const volumeBarWidth = Math.max(
+    48,
+    Math.min(
+      isLandscape ? 160 : 190,
+      width - sidePadding * 2 - orientationButtonSize - controlGap,
+    ),
+  );
 
   const [volumeOpen, setVolumeOpen] = useState(false);
   const volumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -622,29 +633,24 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               className="absolute flex-row items-center gap-3"
               style={{ top: topOffset, left: sidePadding }}
             >
-              <GlassView
-                glassEffectStyle="regular"
-                isInteractive
-                colorScheme="dark"
+              <GlassButton
+                onPress={handleClose}
                 className="h-12 w-12 rounded-[24px]"
               >
-                <Pressable
-                  onPress={handleClose}
-                  className="flex-1 flex-row items-center justify-center"
-                >
-                  <View className="h-[18px] w-[18px] items-center justify-center">
-                    <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
-                    <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
-                  </View>
-                </Pressable>
-              </GlassView>
+                <View className="h-[18px] w-[18px] items-center justify-center">
+                  <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
+                  <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
+                </View>
+              </GlassButton>
 
-              <GlassView
-                glassEffectStyle="regular"
-                isInteractive
-                colorScheme="dark"
-                className="h-12 w-24 rounded-[24px]"
-              >
+              <View className="h-12 w-24 overflow-hidden rounded-[24px]">
+                <GlassView
+                  glassEffectStyle="regular"
+                  isInteractive
+                  colorScheme="dark"
+                  className="absolute inset-0"
+                  pointerEvents="none"
+                />
                 <View className="flex-1 flex-row">
                   <Pressable
                     onPress={handleDownload}
@@ -670,42 +676,35 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                     )}
                   </Pressable>
                 </View>
-              </GlassView>
+              </View>
             </View>
           )
           }
 
 
           {/* Top right: volume pill */}
-          <GlassView
-            glassEffectStyle="regular"
-            colorScheme="dark"
-            isInteractive
+          <GlassButton
+            onPress={toggleOrientation}
             className="absolute h-12 w-12 rounded-[24px]"
             style={{
               top: topOffset,
-              right: sidePadding + (volumeOpen ? (isLandscape ? 180 : 190) : 48) + 12,
+              right:
+                sidePadding +
+                (volumeOpen ? volumeBarWidth : orientationButtonSize) +
+                controlGap,
             }}
-            >
-            <Pressable
-              onPress={toggleOrientation}
-              className="flex-1 items-center justify-center"
-            >
-              <Icon
-                name={
-                  isLandscape
-                    ? "arrow.down.right.and.arrow.up.left"
-                    : "arrow.up.left.and.arrow.down.right"
-                }
-                size={18}
-              />
-            </Pressable>
-          </GlassView>
+          >
+            <Icon
+              name={
+                isLandscape
+                  ? "arrow.down.right.and.arrow.up.left"
+                  : "arrow.up.left.and.arrow.down.right"
+              }
+              size={18}
+            />
+          </GlassButton>
 
-          <GlassView
-            glassEffectStyle="regular"
-            colorScheme="dark"
-            isInteractive
+          <View
             className="absolute h-12 flex-row items-center gap-3 rounded-[24px]"
             style={{
               top: topOffset,
@@ -715,6 +714,13 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               justifyContent: volumeOpen ? "flex-start" : "center",
             }}
           >
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme="dark"
+              isInteractive
+              className="absolute inset-0 rounded-[24px]"
+              pointerEvents="none"
+            />
             {volumeOpen && (
               <View className="flex-1">
                 <PlayerSlider
@@ -742,7 +748,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 size={18}
               />
             </Pressable>
-          </GlassView>
+          </View>
 
           {/* Center controls */}
           <View
@@ -750,47 +756,26 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             className="absolute inset-0 flex-row items-center justify-center"
             style={{ gap: isLandscape ? 120 : 44 }}
           >
-            <GlassView
-              glassEffectStyle="regular"
-              colorScheme="dark"
-              isInteractive
+            <GlassButton
+              onPress={() => seekBy(-10)}
               className="h-16 w-16 rounded-[32px]"
             >
-              <Pressable
-                onPress={() => seekBy(-10)}
-                className="flex-1 items-center justify-center"
-              >
-                <Icon name="gobackward.10" size={30} />
-              </Pressable>
-            </GlassView>
+              <Icon name="gobackward.10" size={30} />
+            </GlassButton>
 
-            <GlassView
-              glassEffectStyle="regular"
-              colorScheme="dark"
-              isInteractive
+            <GlassButton
+              onPress={togglePlayback}
               className="h-[88px] w-[88px] rounded-[44px]"
             >
-              <Pressable
-                onPress={togglePlayback}
-                className="flex-1 items-center justify-center"
-              >
-                <Icon name={playing ? "pause.fill" : "play.fill"} size={40} />
-              </Pressable>
-            </GlassView>
+              <Icon name={playing ? "pause.fill" : "play.fill"} size={40} />
+            </GlassButton>
 
-            <GlassView
-              glassEffectStyle="regular"
-              colorScheme="dark"
-              isInteractive
+            <GlassButton
+              onPress={() => seekBy(10)}
               className="h-16 w-16 rounded-[32px]"
             >
-              <Pressable
-                onPress={() => seekBy(10)}
-                className="flex-1 items-center justify-center"
-              >
-                <Icon name="goforward.10" size={30} />
-              </Pressable>
-            </GlassView>
+              <Icon name="goforward.10" size={30} />
+            </GlassButton>
           </View>
 
           {/* Bottom: title + seek row */}
