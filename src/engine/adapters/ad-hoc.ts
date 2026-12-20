@@ -1,5 +1,6 @@
 import { createClipsPageAdapter } from "@/engine/adapters/clips-page";
 import { createEarthPageAdapter } from "@/engine/adapters/earth-page";
+import { createFmPageAdapter } from "@/engine/adapters/fm-page";
 import { createLandPageAdapter } from "@/engine/adapters/land-page";
 import { createMakerPageAdapter } from "@/engine/adapters/maker-page";
 import type { ScraperAdapter } from "@/engine/types";
@@ -10,13 +11,15 @@ export type AdapterKind =
   | "land-page"
   | "maker-page"
   | "earth-page"
-  | "clips-page";
+  | "clips-page"
+  | "fm-page";
 
 export const ADAPTER_KINDS: { kind: AdapterKind; label: string }[] = [
   { kind: "land-page", label: "Land Page（getInfo API）" },
   { kind: "maker-page", label: "Maker Page（MAKER_PAGE）" },
   { kind: "earth-page", label: "Earth Page（CFG）" },
   { kind: "clips-page", label: "Clips Page（モバイル clips）" },
+  { kind: "fm-page", label: "FM Page（/go/ リンク一覧）" },
 ];
 
 /** 既存アダプタで使われている Land Page の API ホスト */
@@ -56,5 +59,7 @@ export function createAdapterByKind(
       return createEarthPageAdapter({ hostname, name });
     case "clips-page":
       return createClipsPageAdapter({ hostname, name });
+    case "fm-page":
+      return createFmPageAdapter({ hostname, name });
   }
 }
