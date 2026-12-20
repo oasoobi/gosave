@@ -1,6 +1,14 @@
 import type { ScrapeDocument, ScrapedItem } from "@/engine/types";
 import type { GoFileResponse } from "@/engine/adapters/gofile-io/api";
 
+const VIDEO_EXTENSIONS = /\.(mov|mp4|m4v|webm|mkv)$/i;
+
+function isVideoSrc(src: string): boolean {
+  // ?token=... や #... が付いていても拡張子で判定する
+  const path = src.split(/[?#]/)[0];
+  return VIDEO_EXTENSIONS.test(path);
+}
+
 export async function extractGoFile(
   document: ScrapeDocument,
 ): Promise<ScrapedItem[]> {
@@ -31,7 +39,7 @@ export async function extractGoFile(
     : undefined;
 
   return Object.values(json.data.children)
-    .filter((item) => item.type === "file")
+    .filter((item) => item.type === "file"　&& isVideoSrc(item.link))
     .map((item) => ({
       id: item.id,
       title: item.name,
