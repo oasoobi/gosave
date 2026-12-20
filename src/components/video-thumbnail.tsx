@@ -1,93 +1,75 @@
-import React, { useEffect, useRef, useState } from "react";
-import { View, StyleSheet } from "react-native";
 import { Image } from "expo-image";
-import { useVideoPlayer } from "expo-video";
-import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import React, { useEffect, useRef, useState } from "react";
+import { View } from "react-native";
+
+import {
+  getCachedThumbnail,
+  requestVideoThumbnail,
+} from "@/lib/video-thumbnail-queue";
 
 type Props = {
   uri: string;
   width?: number;
   height?: number;
-  onGenerated?: (uri: string, width: number, height: number) => void;
+  onGenerated?: (sourceUri: string, uri: string, width: number, height: number) => void;
 };
 
-export function VideoThumbnail({
+export const VideoThumbnail = React.memo(function VideoThumbnail({
   uri,
   width = 56,
   height = 56,
   onGenerated,
 }: Props) {
-  // 生成専用なので、最初から無音・停止状態にしておく
-  const player = useVideoPlayer(uri, (p) => {
-    p.muted = true;
-    p.volume = 0;
-    p.loop = false;
-    p.pause();
-  });
+  // リサイクル時に前の動画サムネイルが1フレームも残らないよう sourceUri と組で保持する
+  const [generated, setGenerated] = useState<{
+    sourceUri: string;
+    uri: string;
+  } | null>(null);
 
-  const [thumbUri, setThumbUri] = useState<string | null>(null);
+  const cached = getCachedThumbnail(uri);
+  const thumbUri =
+    cached?.uri ?? (generated?.sourceUri === uri ? generated.uri : null);
 
   // 親の再レンダリングで effect が走り直さないよう ref で持つ
   const onGeneratedRef = useRef(onGenerated);
   onGeneratedRef.current = onGenerated;
 
   useEffect(() => {
+    const hit = getCachedThumbnail(uri);
+    if (hit) {
+      onGeneratedRef.current?.(uri, hit.uri, hit.width, hit.height);
+      return;
+    }
+
     let cancelled = false;
-    let started = false;
+    const { promise, cancel } = requestVideoThumbnail(uri);
 
-    const generate = async () => {
-      if (started) return;
-      started = true;
-
-      try {
-        const [thumb] = await player.generateThumbnailsAsync([1]);
-        if (cancelled || !thumb) return;
-
-        const image = await ImageManipulator.manipulate(thumb).renderAsync();
-        const file = await image.saveAsync({
-          compress: 0.9,
-          format: SaveFormat.JPEG,
-        });
-        if (cancelled) return;
-
-        setThumbUri(file.uri);
-        onGeneratedRef.current?.(file.uri, file.width, file.height);
-      } catch (error) {
-        console.warn("Thumbnail generation failed:", error);
-      }
-    };
-
-    const subscription = player.addListener("statusChange", ({ status }) => {
-      if (status === "readyToPlay") void generate();
+    void promise.then((result) => {
+      if (cancelled || !result) return;
+      setGenerated({ sourceUri: uri, uri: result.uri });
+      onGeneratedRef.current?.(uri, result.uri, result.width, result.height);
     });
-
-    // すでに読み込み済みの場合
-    if (player.status === "readyToPlay") void generate();
 
     return () => {
       cancelled = true;
-      subscription.remove();
-      player.pause();
+      cancel();
     };
-  }, [player]);
+  }, [uri]);
 
   return (
-    <View style={[styles.container, { width, height }]}>
+    <View
+      className="overflow-hidden rounded-[12px] bg-[#808080]/20"
+      style={{ width, height }}
+    >
       {thumbUri && (
         <Image
           source={{ uri: thumbUri }}
-          style={StyleSheet.absoluteFill}
+          recyclingKey={thumbUri}
+          transition={0}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
           contentFit="cover"
         />
       )}
     </View>
   );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    borderRadius: 12,
-    overflow: "hidden",
-    backgroundColor: "rgba(128,128,128,0.2)",
-  },
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import type {
   ReactNativeWebViewLoader,
@@ -69,7 +69,7 @@ export function ScrapeWebViewHost({
   if (!job) return null;
 
   return (
-    <View style={styles.hidden} pointerEvents="none">
+    <View className="absolute h-px w-px opacity-0" pointerEvents="none">
       <WebView
         key={job.id}
         source={{ uri: job.url }}
@@ -95,12 +95,3 @@ export function ScrapeWebViewHost({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  hidden: {
-    position: "absolute",
-    width: 1,
-    height: 1,
-    opacity: 0,
-  },
-});

@@ -1,3 +1,8 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
 :root {
   --font-display:
     Spline Sans, Inter, ui-sans-serif, system-ui, sans-serif, Apple Color Emoji, Segoe UI Emoji,
@@ -6,4 +11,28 @@
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace;
   --font-rounded: 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', Meiryo, 'MS PGothic', sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
+
+  --app-text: #000000;
+  --app-background: #ffffff;
+  --app-background-element: #f0f0f3;
+  --app-background-selected: #e0e1e6;
+  --app-text-secondary: #60646c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --app-text: #ffffff;
+    --app-background: #000000;
+    --app-background-element: #212225;
+    --app-background-selected: #2e3135;
+    --app-text-secondary: #b0b4ba;
+  }
+}
+
+@theme inline {
+  --color-text: var(--app-text);
+  --color-background: var(--app-background);
+  --color-background-element: var(--app-background-element);
+  --color-background-selected: var(--app-background-selected);
+  --color-text-secondary: var(--app-text-secondary);
 }

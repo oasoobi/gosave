@@ -9,24 +9,27 @@ import {
   PanResponder,
   Pressable,
   StatusBar,
-  StyleSheet,
   Text,
   View,
   useWindowDimensions,
   LayoutAnimation,
   StyleProp,
-  ViewStyle
+  ViewStyle,
 } from "react-native";
+import { GlassView } from "./glass-view";
+import { Icon } from "./icon";
 
 function GlassButton({
   onPress,
   disabled,
+  className,
   style,
   children,
 }: {
   onPress: () => void;
   disabled?: boolean;
-  style: StyleProp<ViewStyle>;
+  className?: string;
+  style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
   return (
@@ -41,10 +44,11 @@ function GlassButton({
       <GlassView
         glassEffectStyle="regular"
         colorScheme="dark"
+        className={className}
         style={style}
         pointerEvents="none"
       >
-        <View style={styles.fill}>{children}</View>
+        <View className="flex-1 items-center justify-center">{children}</View>
       </GlassView>
     </Pressable>
   );
@@ -52,7 +56,6 @@ function GlassButton({
 
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
-import { GlassView } from "expo-glass-effect";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Host, Image } from "@expo/ui/swift-ui";
 
@@ -174,21 +177,20 @@ function PlayerSlider({
   return (
     <View
       ref={containerRef}
-      style={styles.sliderContainer}
+      className="h-8 w-full justify-center"
       {...panResponder.panHandlers}
     >
       <View
+        className="w-full overflow-hidden"
         style={{
-          width: "100%",
           height: trackHeight,
           borderRadius: trackHeight / 2,
           backgroundColor: trackColor,
-          overflow: "hidden",
         }}
       >
         <View
+          className="h-full"
           style={{
-            height: "100%",
             width: `${Math.max(0, Math.min(1, ratio)) * 100}%`,
             backgroundColor: fillColor,
           }}
@@ -199,16 +201,8 @@ function PlayerSlider({
 }
 
 // ----------------------------------------
-// Icon helper
+// Icon helper moved to icon.tsx
 // ----------------------------------------
-
-function Icon({ name, size = 24 }: { name: string; size?: number }) {
-  return (
-    <Host matchContents>
-      <Image systemName={name as any} size={size} color="white" />
-    </Host>
-  );
-}
 
 // ----------------------------------------
 // Player
@@ -592,17 +586,17 @@ export function VideoPlayerModal({ item, onClose }: Props) {
     >
       <StatusBar hidden />
 
-      <View style={styles.container}>
+      <View className="flex-1 justify-center bg-black">
         <VideoView
           player={player}
-          style={styles.video}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
           contentFit="contain"
           nativeControls={false}
         />
 
         {/* Tap background */}
         <Pressable
-          style={StyleSheet.absoluteFill}
+          className="absolute inset-0"
           onPress={() => {
             if (controlsVisible) {
               if (playing) {
@@ -617,53 +611,30 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
         {/* Controls */}
         <Animated.View
-          style={[StyleSheet.absoluteFill, { opacity: controlsOpacity }]}
+          className="absolute inset-0"
+          style={{ opacity: controlsOpacity }}
           pointerEvents={controlsVisible ? "box-none" : "none"}
         >
-          <View pointerEvents="none" style={styles.dim} />
+          <View pointerEvents="none" className="absolute inset-0 bg-black/30" />
 
           {/* Top left: close + action pill */}
           <View
             pointerEvents="box-none"
-            style={[styles.topLeft, { top: topOffset, left: sidePadding }]}
+            className="absolute flex-row items-center gap-3"
+            style={{ top: topOffset, left: sidePadding }}
           >
             <GlassView
               glassEffectStyle="regular"
               isInteractive
-              style={styles.circleButton}
+              className="h-12 w-12 rounded-[24px]"
             >
               <Pressable
                 onPress={handleClose}
-                style={[styles.fill, { flexDirection: "row" }]}
+                className="flex-1 flex-row items-center justify-center"
               >
-                <View
-                  style={{
-                    width: 18,
-                    height: 18,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <View
-                    style={{
-                      position: "absolute",
-                      width: 18,
-                      height: 1.8,
-                      borderRadius: 2,
-                      backgroundColor: "white",
-                      transform: [{ rotate: "45deg" }],
-                    }}
-                  />
-                  <View
-                    style={{
-                      position: "absolute",
-                      width: 18,
-                      height: 1.8,
-                      borderRadius: 2,
-                      backgroundColor: "white",
-                      transform: [{ rotate: "-45deg" }],
-                    }}
-                  />
+                <View className="h-[18px] w-[18px] items-center justify-center">
+                  <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
+                  <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
                 </View>
               </Pressable>
             </GlassView>
@@ -672,13 +643,13 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               isInteractive
               colorScheme="dark"
-              style={styles.actionPill}
+              className="h-12 w-24 rounded-[24px]"
             >
-              <View style={styles.pillRow}>
+              <View className="flex-1 flex-row">
                 <Pressable
                   onPress={handleDownload}
                   disabled={downloading}
-                  style={styles.pillButton}
+                  className="flex-1 items-center justify-center"
                 >
                   {downloading ? (
                     <ActivityIndicator color="white" />
@@ -690,7 +661,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 <Pressable
                   onPress={handleShare}
                   disabled={sharing || downloading}
-                  style={styles.pillButton}
+                  className="flex-1 items-center justify-center"
                 >
                   {sharing ? (
                     <ActivityIndicator color="white" />
@@ -707,16 +678,16 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             glassEffectStyle="regular"
             colorScheme="dark"
             isInteractive
-            style={[
-              styles.circleButton,
-              {
-                position: "absolute",
-                top: topOffset,
-                right: sidePadding + (volumeOpen ? (isLandscape ? 300 : 190) : 48) + 12,
-              },
-            ]}
+            className="absolute h-12 w-12 rounded-[24px]"
+            style={{
+              top: topOffset,
+              right: sidePadding + (volumeOpen ? (isLandscape ? 300 : 190) : 48) + 12,
+            }}
           >
-            <Pressable onPress={toggleOrientation} style={styles.fill}>
+            <Pressable
+              onPress={toggleOrientation}
+              className="flex-1 items-center justify-center"
+            >
               <Icon
                 name={
                   isLandscape
@@ -730,19 +701,17 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
           <GlassView
             glassEffectStyle="regular"
-            style={[
-              styles.volumePill,
-              {
-                top: topOffset,
-                right: sidePadding,
-                width: volumeOpen ? (isLandscape ? 300 : 190) : 48,
-                paddingHorizontal: volumeOpen ? 18 : 0,
-                justifyContent: volumeOpen ? "flex-start" : "center",
-              },
-            ]}
+            className="absolute h-12 flex-row items-center gap-3 rounded-[24px]"
+            style={{
+              top: topOffset,
+              right: sidePadding,
+              width: volumeOpen ? (isLandscape ? 300 : 190) : 48,
+              paddingHorizontal: volumeOpen ? 18 : 0,
+              justifyContent: volumeOpen ? "flex-start" : "center",
+            }}
           >
             {volumeOpen && (
-              <View style={styles.volumeSlider}>
+              <View className="flex-1">
                 <PlayerSlider
                   value={volume}
                   onValueChange={handleVolumeChange}
@@ -773,15 +742,19 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           {/* Center controls */}
           <View
             pointerEvents="box-none"
-            style={[styles.centerControls, { gap: isLandscape ? 120 : 44 }]}
+            className="absolute inset-0 flex-row items-center justify-center"
+            style={{ gap: isLandscape ? 120 : 44 }}
           >
             <GlassView
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              style={styles.skipButton}
+              className="h-16 w-16 rounded-[32px]"
             >
-              <Pressable onPress={() => seekBy(-10)} style={styles.fill}>
+              <Pressable
+                onPress={() => seekBy(-10)}
+                className="flex-1 items-center justify-center"
+              >
                 <Icon name="gobackward.10" size={30} />
               </Pressable>
             </GlassView>
@@ -790,9 +763,12 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              style={styles.playButton}
+              className="h-[88px] w-[88px] rounded-[44px]"
             >
-              <Pressable onPress={togglePlayback} style={styles.fill}>
+              <Pressable
+                onPress={togglePlayback}
+                className="flex-1 items-center justify-center"
+              >
                 <Icon name={playing ? "pause.fill" : "play.fill"} size={40} />
               </Pressable>
             </GlassView>
@@ -801,9 +777,12 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              style={styles.skipButton}
+              className="h-16 w-16 rounded-[32px]"
             >
-              <Pressable onPress={() => seekBy(10)} style={styles.fill}>
+              <Pressable
+                onPress={() => seekBy(10)}
+                className="flex-1 items-center justify-center"
+              >
                 <Icon name="goforward.10" size={30} />
               </Pressable>
             </GlassView>
@@ -812,21 +791,22 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           {/* Bottom: title + seek row */}
           <View
             pointerEvents="box-none"
-            style={[
-              styles.bottomControls,
-              { left: sidePadding, right: sidePadding, bottom: bottomOffset },
-            ]}
+            className="absolute"
+            style={{ left: sidePadding, right: sidePadding, bottom: bottomOffset }}
           >
-            <Text numberOfLines={2} style={styles.title}>
+            <Text
+              numberOfLines={2}
+              className="mb-2.5 text-[26px] font-bold text-white"
+            >
               {item.title}
             </Text>
 
-            <View style={styles.seekRow}>
-              <Text style={[styles.timeText, styles.timeLeft]}>
+            <View className="flex-row items-center">
+              <Text className="min-w-12 text-[13px] font-medium text-white/65 tabular-nums">
                 {formatTime(currentTime)}
               </Text>
 
-              <View style={styles.seekSlider}>
+              <View className="flex-1">
                 <PlayerSlider
                   value={currentTime}
                   maximumValue={Math.max(duration, 1)}
@@ -838,7 +818,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 />
               </View>
 
-              <Text style={[styles.timeText, styles.timeRight]}>
+              <Text className="min-w-14 text-right text-[13px] font-medium text-white/65 tabular-nums">
                 -{formatTime(Math.max(0, duration - currentTime))}
               </Text>
             </View>
@@ -849,19 +829,21 @@ export function VideoPlayerModal({ item, onClose }: Props) {
         {downloading && (
           <GlassView
             glassEffectStyle="regular"
-            style={[styles.progressContainer, { top: topOffset + 60 }]}
+            className="absolute left-5 right-5 rounded-[20px] p-4"
+            style={{ top: topOffset + 60 }}
           >
-            <View style={styles.progressHeader}>
-              <Text style={styles.progressLabel}>{progressLabel()}</Text>
-              <Text style={styles.progressPercentage}>
+            <View className="mb-2.5 flex-row items-center justify-between">
+              <Text className="text-[13px] text-white">{progressLabel()}</Text>
+              <Text className="text-[13px] text-white tabular-nums">
                 {progressPercentage !== null ? `${progressPercentage}%` : ""}
               </Text>
             </View>
 
             {progressPercentage !== null && (
-              <View style={styles.progressTrack}>
+              <View className="h-1 rounded-[2px] bg-[#808080]/30">
                 <View
-                  style={[styles.progressBar, { width: `${progressPercentage}%` }]}
+                  className="h-full rounded-[2px] bg-[#0A84FF]"
+                  style={{ width: `${progressPercentage}%` }}
                 />
               </View>
             )}
@@ -871,179 +853,3 @@ export function VideoPlayerModal({ item, onClose }: Props) {
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#000",
-    justifyContent: "center",
-  },
-
-  video: {
-    ...StyleSheet.absoluteFill,
-  },
-
-  dim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.3)",
-  },
-
-  fill: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  // Top
-  topLeft: {
-    position: "absolute",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-
-  circleButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
-
-  actionPill: {
-    width: 72,
-    height: 48,
-    borderRadius: 24,
-  },
-
-  volumePill: {
-    position: "absolute",
-    height: 48,
-    borderRadius: 24,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 18,
-    gap: 12,
-  },
-
-  volumeSlider: {
-    flex: 1,
-  },
-
-  // Center
-  centerControls: {
-    ...StyleSheet.absoluteFill,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  skipButton: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-  },
-
-  playButton: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-  },
-
-  // Bottom
-  bottomControls: {
-    position: "absolute",
-  },
-
-  title: {
-    color: "white",
-    fontSize: 26,
-    fontWeight: "700",
-    marginBottom: 10,
-  },
-
-  seekRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-
-  seekSlider: {
-    flex: 1,
-  },
-
-  sliderContainer: {
-    width: "100%",
-    height: 32,
-    justifyContent: "center",
-  },
-
-  timeText: {
-    color: "rgba(255,255,255,0.65)",
-    fontSize: 13,
-    fontWeight: "500",
-    fontVariant: ["tabular-nums"],
-  },
-
-  timeLeft: {
-    minWidth: 48,
-  },
-
-  timeRight: {
-    minWidth: 56,
-    textAlign: "right",
-  },
-
-  // Download
-  progressContainer: {
-    position: "absolute",
-    left: 20,
-    right: 20,
-    borderRadius: 20,
-    padding: 16,
-  },
-
-  progressHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-
-  progressLabel: {
-    color: "white",
-    fontSize: 13,
-  },
-
-  progressPercentage: {
-    color: "white",
-    fontSize: 13,
-    fontVariant: ["tabular-nums"],
-  },
-
-  progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "rgba(128,128,128,0.3)",
-  },
-
-  progressBar: {
-    height: "100%",
-    borderRadius: 2,
-    backgroundColor: "#0A84FF",
-  },
-
-  actionPill: {
-    width: 96,          // 72 → 108 に拡大
-    height: 48,
-    borderRadius: 24,
-  },
-
-  pillRow: {
-    flex: 1,
-    flexDirection: "row",
-  },
-
-  pillButton: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});
