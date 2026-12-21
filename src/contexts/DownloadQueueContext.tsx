@@ -8,7 +8,7 @@ export type QueueItem = {
   id: string;
   item: ScrapedItem;
   quality?: DownloadQuality;
-  status: "pending" | "downloading" | "completed" | "failed" | "cancelled";
+  status: "pending" | "downloading" | "completed" | "failed" | "cancelled" | "queued";
   progress: DownloadProgress | null;
   error?: string;
   handle?: DownloadHandle;

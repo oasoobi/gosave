@@ -598,15 +598,15 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 glassEffectStyle="regular"
                 isInteractive
                 colorScheme="dark"
-                className="h-12 w-12 rounded-[24px]"
+                className="h-12 w-12 rounded-3xl"
               >
                 <Pressable
                   onPress={handleClose}
                   className="flex-1 flex-row items-center justify-center"
                 >
-                  <View className="h-[18px] w-[18px] items-center justify-center">
-                    <View className="absolute h-[1.8px] w-[18px] rotate-45 rounded-[2px] bg-white" />
-                    <View className="absolute h-[1.8px] w-[18px] -rotate-45 rounded-[2px] bg-white" />
+                  <View className="h-4.5 w-4.5 items-center justify-center">
+                    <View className="absolute h-[1.8px] w-4.5 rotate-45 rounded-xs bg-white" />
+                    <View className="absolute h-[1.8px] w-4.5 -rotate-45 rounded-xs bg-white" />
                   </View>
                 </Pressable>
               </GlassView>
@@ -615,7 +615,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 glassEffectStyle="regular"
                 isInteractive
                 colorScheme="dark"
-                className="h-12 w-24 rounded-[24px]"
+                className="h-12 w-24 rounded-3xl"
               >
                 <View className="flex-1 flex-row">
                   <Pressable
@@ -653,7 +653,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             glassEffectStyle="regular"
             colorScheme="dark"
             isInteractive
-            className="absolute h-12 w-12 rounded-[24px]"
+            className="absolute h-12 w-12 rounded-3xl"
             style={{
               top: topOffset,
               right: sidePadding + (volumeOpen ? (isLandscape ? 180 : 190) : 48) + 12,
@@ -678,7 +678,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             glassEffectStyle="regular"
             colorScheme="dark"
             isInteractive
-            className="absolute h-12 flex-row items-center gap-3 rounded-[24px]"
+            className="absolute h-12 flex-row items-center gap-3 rounded-3xl"
             style={{
               top: topOffset,
               right: sidePadding,
@@ -726,7 +726,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              className="h-16 w-16 rounded-[32px]"
+              className="h-16 w-16 rounded-4xl"
             >
               <Pressable
                 onPress={() => seekBy(-10)}
@@ -740,7 +740,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              className="h-[88px] w-[88px] rounded-[44px]"
+              className="h-22 w-22 rounded-[44px]"
             >
               <Pressable
                 onPress={togglePlayback}
@@ -754,7 +754,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
               glassEffectStyle="regular"
               colorScheme="dark"
               isInteractive
-              className="h-16 w-16 rounded-[32px]"
+              className="h-16 w-16 rounded-4xl"
             >
               <Pressable
                 onPress={() => seekBy(10)}
@@ -817,9 +817,9 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             </View>
 
             {progressPercentage !== null && (
-              <View className="h-1 rounded-[2px] bg-[#808080]/30">
+              <View className="h-1 rounded-xs bg-[#808080]/30">
                 <View
-                  className="h-full rounded-[2px] bg-[#0A84FF]"
+                  className="h-full rounded-xs bg-[#0A84FF]"
                   style={{ width: `${progressPercentage}%` }}
                 />
               </View>

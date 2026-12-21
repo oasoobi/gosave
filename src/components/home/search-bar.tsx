@@ -76,7 +76,7 @@ export function SearchBar({
             data={history}
             keyExtractor={(url) => url}
             keyboardShouldPersistTaps="always"
-            className="max-h-[220px]"
+            className="max-h-55"
             renderItem={({ item: url }) => (
               <View className="flex-row items-center gap-3 py-2">
                 <Pressable className="flex-1" onPress={() => submit(url)}>
