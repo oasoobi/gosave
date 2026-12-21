@@ -3,12 +3,14 @@ import { FlatList, Keyboard, Pressable, View } from "react-native";
 import Animated, {
   useAnimatedKeyboard,
   useAnimatedStyle,
+  withTiming
 } from "react-native-reanimated";
 
 import { GlassView } from "@/components/glass-view";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedTextInput } from "@/components/themed-text-input";
 import { Spacing } from "@/constants/theme";
+import { GlassIconButton } from '@/components/ui/iconButton';
 
 export const SEARCH_BAR_HEIGHT = 44;
 
@@ -45,6 +47,12 @@ export function SearchBar({
     Keyboard.dismiss();
     onSubmit(override);
   };
+
+  const closeStyle = useAnimatedStyle(() => ({
+    width: withTiming(inputFocused ? SEARCH_BAR_HEIGHT : 0, { duration: 250 }),
+    marginLeft: withTiming(inputFocused ? 8 : 0, { duration: 250 }),
+    transform: [{ scale: withTiming(inputFocused ? 1 : 0, { duration: 250 }) }],
+  }));
 
   return (
     <Animated.View
@@ -84,26 +92,42 @@ export function SearchBar({
           />
         </GlassView>
       )}
-      <GlassView
-        glassEffectStyle="regular"
-        isInteractive
-        className="w-full justify-center rounded-[22px] px-4"
-        style={{ height: SEARCH_BAR_HEIGHT }}
-      >
-        <ThemedTextInput
-          value={value}
-          onChangeText={onChangeText}
-          onSubmitEditing={() => submit()}
-          placeholder="Gofileのリンクを入力..."
-          clearButtonMode="while-editing"
-          returnKeyType="done"
-          autoCapitalize="none"
-          autoCorrect={false}
-          onFocus={() => setInputFocused(true)}
-          onBlur={() => setInputFocused(false)}
-          className="w-full flex-1 bg-transparent text-[16px]"
-        />
-      </GlassView>
+      <View className="w-full flex-row items-center">
+        <View className="flex-1">
+        <GlassView
+          glassEffectStyle="regular"
+          isInteractive
+          className="w-full justify-center rounded-[22px] px-4"
+          style={{ height: SEARCH_BAR_HEIGHT }}
+        >
+          <ThemedTextInput
+            value={value}
+            onChangeText={onChangeText}
+            onSubmitEditing={() => submit()}
+            placeholder="Gofileのリンクを入力..."
+            clearButtonMode="while-editing"
+            returnKeyType="done"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            className="w-full flex-1 bg-transparent text-[16px]"
+          />
+          </GlassView>
+        </View>
+
+        <Animated.View
+          style={closeStyle}
+          pointerEvents={inputFocused ? 'auto' : 'none'}
+        >
+          <GlassIconButton
+            icon="xmark"
+            accessibilityLabel="キーボードを閉じる"
+            size={SEARCH_BAR_HEIGHT}
+            onPress={() => Keyboard.dismiss()}
+          />
+        </Animated.View>
+      </View>
     </Animated.View>
   );
 }

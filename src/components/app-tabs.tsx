@@ -20,6 +20,15 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
+
+      <NativeTabs.Trigger name="browse">
+        <NativeTabs.Trigger.Label>ブラウズ</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+        sf={"network"}
+          renderingMode="template"
+        />
+      </NativeTabs.Trigger>
+
       <NativeTabs.Trigger name="ente">
         <NativeTabs.Trigger.Label>ライブラリ</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon

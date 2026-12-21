@@ -1,6 +1,6 @@
-import { Button, Host } from "@expo/ui/swift-ui";
+import { Button, Host, Image } from "@expo/ui/swift-ui";
 import React, { useCallback, useState } from "react";
-import { View } from "react-native";
+import { PlatformColor, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ResultsList } from "@/components/home/results-list";
@@ -17,6 +17,43 @@ import type { ScrapedItem } from "@/engine/types";
 import { useScrape } from "@/hooks/use-scrape";
 import { webViewLoader } from "@/scraper";
 import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
+import { GlassView } from "expo-glass-effect";
+import { GlassIconButton } from "@/components/ui/iconButton";
+import { Link } from "expo-router";
+import { SettingsButton } from "@/components/ui/settingsButton";
+import { DownloadQueueButton } from "@/components/ui/downloadQueueButton";
+
+function GlassButton({
+  onPress,
+  disabled,
+  className,
+  children,
+}: {
+  onPress?: () => void;
+  disabled?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.7 : 1,
+        transform: [{ scale: pressed ? 0.92 : 1 }],
+      })}
+    >
+      <GlassView
+        glassEffectStyle="regular"
+        className={className}
+        pointerEvents="none"
+        isInteractive
+      >
+        <View className="flex-1 items-center justify-center">{children}</View>
+      </GlassView>
+    </Pressable>
+  );
+}
 
 export default function HomeScreen() {
   const [value, setValue] = useState("");
@@ -48,13 +85,12 @@ export default function HomeScreen() {
 
   return (
     <View className="flex-1 items-center bg-background">
-      <ThemedView className="w-[94%] pt-[16%]">
+      <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
         <ThemedText type="subtitle">GoSave</ThemedText>
-        <Host>
-          <Button>
-            <Icon name="gearshape" size={18} />
-          </Button>
-        </Host>
+        <View className="flex flex-row items-center gap-2">
+          <DownloadQueueButton />
+          <SettingsButton />
+        </View>
       </ThemedView>
 
       <ResultsList
