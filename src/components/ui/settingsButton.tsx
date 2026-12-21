@@ -52,7 +52,7 @@ export function SettingsButton() {
   };
 
   return (
-    <Host matchContents>
+    <Host matchContents key="settings-sheet">
       <VStack>
         <Button
           label="設定"
@@ -76,11 +76,18 @@ export function SettingsButton() {
               presentationDragIndicator('visible'),
             ]}
           >
-            <Toolbar modifiers={[navigationTitle('設定'), navigationBarTitleDisplayMode('inline')]}>
-              <Form
-                modifiers={[scrollContentBackground(detent === 'medium' ? 'hidden' : 'automatic')]}
+            <Form
+                modifiers={[
+                  navigationTitle('ダウンロード'),
+                  navigationBarTitleDisplayMode('inline'),
+                  scrollContentBackground(
+                    detent === 'medium' ? 'hidden' : 'automatic'
+                  ),
+                ]}
               >
-                <Section title="デフォルトの保存先">
+                <Section
+                  header={<Text>デフォルトの保存先</Text>}
+                >
                   <Picker label="選択肢" modifiers={[pickerStyle('inline'), labelsHidden()]}>
                     {options.map((option) => (
                       <Text key={option} modifiers={[tag(option)]}>
@@ -95,17 +102,6 @@ export function SettingsButton() {
                   </NavigationLink>
                 </Section>
               </Form>
-              <Toolbar.Content>
-                <ToolbarItem placement="topBarTrailing">
-                  <Button
-                    label="閉じる"
-                    systemImage="xmark"
-                    onPress={() => setIsPresented(false)}
-                    modifiers={[labelStyle('iconOnly')]}
-                  />
-                </ToolbarItem>
-              </Toolbar.Content>
-            </Toolbar>
 
             {/* ここ：NavigationStack の直接の子として配置 */}
             <NavigationDestination value="about-the-app">

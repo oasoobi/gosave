@@ -58,6 +58,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScrapedItem } from "@/engine/types";
+import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
 import {
   downloadMedia,
   DownloadCancelledError,
@@ -377,51 +378,22 @@ export function VideoPlayerModal({ item, onClose }: Props) {
     }
   };
 
-  const progressPercentage =
-    downloadProgress?.progress !== undefined
-      ? Math.round(downloadProgress.progress * 100)
-      : null;
-
-  const startDownload = async (quality?: DownloadQuality) => {
-    setDownloading(true);
-    try {
-      const handle = downloadMedia(
-        item,
-        {
-          onProgress: setDownloadProgress,
-          onLog: (message) => console.log("[FFmpeg]", message),
-        },
-        quality,
-      );
-      await handle.promise;
-      Alert.alert("保存完了", "動画を写真アプリに保存しました。");
-    } catch (error) {
-      if (error instanceof DownloadCancelledError) return;
-      console.error("Video download failed:", error);
-      Alert.alert(
-        "ダウンロード失敗",
-        error instanceof Error ? error.message : "動画を保存できませんでした。",
-      );
-    } finally {
-      setDownloading(false);
-      setDownloadProgress(null);
-    }
-  };
+  const { addDownload } = useDownloadQueue();
 
   const handleDownload = async () => {
-    if (!item.mediaUrl || downloading) return;
+    if (!item.mediaUrl) return;
 
     try {
       const isHls = /\.m3u8(?:$|[?#])/i.test(item.mediaUrl);
       if (!isHls) {
-        await startDownload();
+        addDownload(item);
         return;
       }
 
       const result = await getHlsQualities(item.mediaUrl, item.mediaHeaders);
 
       if (result.length <= 1) {
-        await startDownload(result[0]);
+        addDownload(item, result[0]);
         return;
       }
 
@@ -440,7 +412,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             ]
               .filter(Boolean)
               .join(" · "),
-            onPress: () => startDownload(quality),
+            onPress: () => addDownload(item, quality),
           })),
           { text: "キャンセル", style: "cancel" as const },
         ],

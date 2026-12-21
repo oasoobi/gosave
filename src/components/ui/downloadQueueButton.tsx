@@ -2,19 +2,15 @@ import {
   BottomSheet,
   Button,
   Form,
+  Gauge,
   Host,
   HStack,
   Image,
-  Label,
-  Link,
-  NavigationDestination,
-  NavigationLink,
   NavigationStack,
-  Picker,
+  RNHostView,
   Section,
   Spacer,
   Text,
-  Toggle,
   Toolbar,
   ToolbarItem,
   VStack,
@@ -22,29 +18,51 @@ import {
 import {
   buttonBorderShape,
   buttonStyle,
+  cornerRadius,
   font,
   foregroundStyle,
-  labelsHidden,
+  frame,
   labelStyle,
+  lineLimit,
   navigationBarTitleDisplayMode,
   navigationTitle,
-  pickerStyle,
   presentationDetents,
   presentationDragIndicator,
   scrollContentBackground,
-  tag,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
-import { PlatformColor } from 'react-native';
+import { PlatformColor, View, Image as RNImage } from 'react-native';
+import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
 
-const options = ['アプリ内ライブラリ', '写真アプリ', 'クラウドストレージ'];
+function Thumbnail({ url }: { id: string; url?: string }) {
+  return (
+    <VStack modifiers={[frame({ width: 64, height: 64 }), cornerRadius(10)]}>
+      {url ? (
+        <RNHostView matchContents>
+          <RNImage
+            source={{ uri: url }}
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 10,
+            }}
+            resizeMode="cover"
+          />
+        </RNHostView>
+      ) : (
+        <Image systemName="video.fill" />
+      )}
+    </VStack>
+  );
+}
 
 export function DownloadQueueButton() {
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
   const [notifications, setNotifications] = useState(true);
   const [sound, setSound] = useState(true);
+  const { queue, cancelDownload } = useDownloadQueue();
 
   const open = () => {
     setDetent('medium');
@@ -52,7 +70,7 @@ export function DownloadQueueButton() {
   };
 
   return (
-    <Host matchContents>
+    <Host matchContents key="download-queue-sheet">
       <VStack>
         <Button
           label="ダウンロードキュー"
@@ -76,65 +94,101 @@ export function DownloadQueueButton() {
               presentationDragIndicator('visible'),
             ]}
           >
-            <Toolbar modifiers={[navigationTitle('キュー'), navigationBarTitleDisplayMode('inline')]}>
-              <Form
-                modifiers={[scrollContentBackground(detent === 'medium' ? 'hidden' : 'automatic')]}
+            <Form
+                modifiers={[
+                  navigationTitle('ダウンロード'),
+                  navigationBarTitleDisplayMode('inline'),
+                  scrollContentBackground(
+                    detent === 'medium' ? 'hidden' : 'automatic'
+                  ),
+                ]}
               >
-                <Section title="デフォルトの保存先">
-                  <Picker label="選択肢" modifiers={[pickerStyle('inline'), labelsHidden()]}>
-                    {options.map((option) => (
-                      <Text key={option} modifiers={[tag(option)]}>
-                        {option}
-                      </Text>
-                    ))}
-                  </Picker>
-                </Section>
-                <Section>
-                  <NavigationLink value="about-the-app">
-                    <Text>このアプリについて</Text>
-                  </NavigationLink>
-                </Section>
-              </Form>
-              <Toolbar.Content>
-                <ToolbarItem placement="topBarTrailing">
-                  <Button
-                    label="閉じる"
-                    systemImage="xmark"
-                    onPress={() => setIsPresented(false)}
-                    modifiers={[labelStyle('iconOnly')]}
-                  />
-                </ToolbarItem>
-              </Toolbar.Content>
-            </Toolbar>
+              <Section footer={<Text>キューは空です</Text>}>
+                  {queue.length !== 0 && (
+                    queue.toReversed().map((item) => {
+                      const progress = item.progress?.progress;
+                      const percentage =
+                        progress !== undefined ? Math.round(progress * 100) : 0;
 
-            {/* ここ：NavigationStack の直接の子として配置 */}
-            <NavigationDestination value="about-the-app">
-              <Form modifiers={[navigationTitle("このアプリについて")]}>
-                <Section title='外部リンク' footer={<Text>アプリバージョン 0.1.0 main/bde0139</Text>}>
-                  <Link destination="https://github.com/oasoobi/gofilesave"　modifiers={[foregroundStyle(PlatformColor("label"))]}>
-                    <HStack spacing={8}>
-                      <Label title="Githubリポジトリ"/>
-                      <Spacer/>
-                      <Image systemName="arrow.up.right" color="label" size={14}></Image>
-                    </HStack>
-                  </Link>
-                  <Link destination="https://static.oasobi.me/imbitch/privacy" modifiers={[foregroundStyle(PlatformColor("label"))]}>
-                    <HStack spacing={8}>
-                      <Label title="プライバシーポリシー"/>
-                      <Spacer/>
-                      <Image systemName="arrow.up.right" color="label" size={14}></Image>
-                    </HStack>
-                  </Link>
-                  <Link destination="https://static.oasobi.me/imbitch/privacy" modifiers={[foregroundStyle(PlatformColor("label"))]}>
-                    <HStack spacing={8}>
-                      <Label title="開発者のX"/>
-                      <Spacer/>
-                      <Image systemName="arrow.up.right" color="label" size={14}></Image>
-                    </HStack>
-                  </Link>
+                      return (
+                        <HStack key={item.id} spacing={12}>
+                          <Thumbnail id={String(item.id)} url={item.item.image} />
+
+                          <VStack alignment="leading" spacing={4}>
+                            <Text
+                              modifiers={[
+                                font({ size: 14, weight: 'semibold' }),
+                                lineLimit(1),
+                              ]}
+                            >
+                              {item.item.title ?? 'No Title'}
+                            </Text>
+
+                            <Text
+                              modifiers={[
+                                font({ size: 12 }),
+                                foregroundStyle(PlatformColor('secondaryLabel')),
+                              ]}
+                            >
+                              {item.status === 'queued'
+                                ? '待機中'
+                                : item.status === 'downloading'
+                                  ? `${percentage}%`
+                                  : item.status === 'completed'
+                                    ? '完了'
+                                    : item.status === 'failed'
+                                      ? 'ダウンロード失敗'
+                                      : 'キャンセル済み'}
+                            </Text>
+
+                            {item.status === 'failed' && item.error && (
+                              <Text
+                                modifiers={[
+                                  font({ size: 11 }),
+                                  foregroundStyle(PlatformColor('systemRed')),
+                                ]}
+                              >
+                                {item.error}
+                              </Text>
+                            )}
+                          </VStack>
+
+                          <Spacer />
+
+                          <HStack spacing={8}>
+                            {item.status === 'downloading' ? (
+                              <Gauge value={progress ?? 0} />
+                            ) : item.status === 'queued' ? (
+                              <Image systemName="clock" />
+                            ) : item.status === 'completed' ? (
+                              <Image
+                                systemName="checkmark.circle.fill"
+                                color={PlatformColor('systemGreen')}
+                              />
+                            ) : item.status === 'failed' ? (
+                              <Image
+                                systemName="exclamationmark.circle.fill"
+                                color={PlatformColor('systemRed')}
+                              />
+                            ) : (
+                              <Image systemName="xmark.circle" />
+                            )}
+
+                            {item.status === 'downloading' && (
+                              <Button
+                                label="キャンセル"
+                                systemImage="xmark"
+                                onPress={() => cancelDownload(item.id)}
+                                modifiers={[labelStyle('iconOnly')]}
+                              />
+                            )}
+                          </HStack>
+                        </HStack>
+                      );
+                    })
+                  )}
                 </Section>
               </Form>
-            </NavigationDestination>
           </NavigationStack>
         </BottomSheet>
       </VStack>
