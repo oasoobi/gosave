@@ -48,18 +48,18 @@ jobs:
       - name: Package unsigned IPA
         run: |
           APP_PATH="ios/build/Build/Products/Release-iphoneos/GoSave.app"
+          IPA_NAME="GoSave-unsigned-${GITHUB_SHA::7}.ipa"
           test -d "$APP_PATH"
           mkdir -p package/Payload
           cp -R "$APP_PATH" package/Payload/
-          IPA_NAME="GoSave-unsigned-${GITHUB_SHA}.ipa"
-          (cd package && /usr/bin/zip -qr "../$IPA_NAME" Payload)
+          (cd package && /usr/bin/zip -qr ../$IPA_NAME Payload)
           /usr/bin/unzip -tq "$IPA_NAME"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: GoSave-unsigned-ipa
-          path: GoSave-unsigned-${{ github.sha }}.ipa
+          path: GoSave-unsigned-*.ipa
           if-no-files-found: error
 
       - name: Publish nightly release
@@ -70,15 +70,20 @@ jobs:
           DATE=$(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')
           TITLE="Nightly ${DATE} (${GITHUB_SHA::7})"
           NOTES="${DATE} JST / ${GITHUB_REF_NAME}/${GITHUB_SHA::7} の自動ビルド(未署名)"
-          IPA_NAME="GoSave-unsigned-${GITHUB_SHA}.ipa"
+          IPA_NAME="GoSave-unsigned-${GITHUB_SHA::7}.ipa"
 
-          git tag -f nightly "$GITHUB_SHA"
-          git push -f origin refs/tags/nightly
+                git tag -f nightly "$GITHUB_SHA"
+                git push -f origin refs/tags/nightly
 
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release upload nightly "$IPA_NAME" --clobber
-            gh release edit nightly --title "$TITLE" --notes "$NOTES" --prerelease
-          else
-            gh release create nightly "$IPA_NAME" \
-              --title "$TITLE" --notes "$NOTES" --prerelease
-          fi
+                if gh release view nightly >/dev/null 2>&1; then
+                  gh release upload nightly "$IPA_NAME" --clobber
+                  gh release view nightly --json assets --jq '.assets[].name' | while IFS= read -r old_asset; do
+                    if [ "$old_asset" != "$IPA_NAME" ] && [[ "$old_asset" == *.ipa ]]; then
+                      gh release delete-asset nightly "$old_asset" --yes
+                    fi
+                  done
+                  gh release edit nightly --title "$TITLE" --notes "$NOTES" --prerelease
+                else
+                  gh release create nightly "$IPA_NAME" \
+                    --title "$TITLE" --notes "$NOTES" --prerelease
+                fi
