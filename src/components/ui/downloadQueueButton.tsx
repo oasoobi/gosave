@@ -22,12 +22,14 @@ import {
   font,
   foregroundStyle,
   frame,
+  gaugeStyle,
   labelStyle,
   lineLimit,
   navigationBarTitleDisplayMode,
   navigationTitle,
   presentationDetents,
   presentationDragIndicator,
+  scaleEffect,
   scrollContentBackground,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
@@ -155,9 +157,13 @@ export function DownloadQueueButton() {
 
                           <Spacer />
 
-                          <HStack spacing={8}>
+                          <HStack>
                             {item.status === 'downloading' ? (
-                              <Gauge value={progress ?? 0} />
+                              <Gauge value={progress ?? 0} modifiers={[
+                                gaugeStyle("circularCapacity"),
+                                scaleEffect(0.4),
+                                foregroundStyle(PlatformColor("label"))
+                              ]} />
                             ) : item.status === 'queued' ? (
                               <Image systemName="clock" />
                             ) : item.status === 'completed' ? (
@@ -179,7 +185,7 @@ export function DownloadQueueButton() {
                                 label="キャンセル"
                                 systemImage="xmark"
                                 onPress={() => cancelDownload(item.id)}
-                                modifiers={[labelStyle('iconOnly')]}
+                                modifiers={[labelStyle('iconOnly'),foregroundStyle(PlatformColor("label"))]}
                               />
                             )}
                           </HStack>
