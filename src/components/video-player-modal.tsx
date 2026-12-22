@@ -181,22 +181,21 @@ function PlayerSlider({
 // Slides (pages of the horizontal pager)
 // ----------------------------------------
 // 動画プレーヤーは各ページの中に置く（横スライドに追従するのは動画/サムネイルだけ）。
-// 非アクティブなページはサムネイルのみを描画し、useVideoPlayer はアクティブなページに
-// だけマウントする。これで隣接ページの音漏れ・メモリ消費を防ぐ。
+// 全ページで同じサムネイルを最下層に敷き続け、useVideoPlayer はアクティブなページに
+// だけマウントする。これで隣接ページの音漏れ・メモリ消費を防ぎつつ、
+// スワイプ時にサムネイルの Image がマウントし直されて一瞬黒く抜ける/点滅するのを防ぐ。
 
-function PlaceholderSlide({
+// サムネイルはアクティブ/非アクティブに関わらず常に同じインスタンスのまま描画し続ける。
+const SlideThumbnail = React.memo(function SlideThumbnail({
   item,
-  width,
-  height,
 }: {
   item: PlayableScrapedItem;
-  width: number;
-  height: number;
 }) {
   return (
     <View
+      pointerEvents="none"
       className="items-center justify-center bg-black"
-      style={{ width, height }}
+      style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
     >
       {item.image ? (
         <Image
@@ -204,11 +203,13 @@ function PlaceholderSlide({
           style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
           contentFit="contain"
           transition={0}
+          recyclingKey={item.image}
+          cachePolicy="memory-disk"
         />
       ) : null}
     </View>
   );
-}
+});
 
 type ActiveSlideProps = {
   item: PlayableScrapedItem;
@@ -217,8 +218,9 @@ type ActiveSlideProps = {
   volume: number;
   onPlayerReady: (player: VideoPlayer) => void;
   onPlayerRelease: (player: VideoPlayer) => void;
-  onPlayingChange: (playing: boolean) => void;
+  onPlayingChange: (player: VideoPlayer, playing: boolean) => void;
   onTimeUpdate: (currentTime: number, duration: number) => void;
+  onPlayToEnd: () => void;
 };
 
 function ActiveSlide({
@@ -230,6 +232,7 @@ function ActiveSlide({
   onPlayerRelease,
   onPlayingChange,
   onTimeUpdate,
+  onPlayToEnd,
 }: ActiveSlideProps) {
   // プレーヤーを作り直さずに最新のコールバックを参照する
   const callbacksRef = useRef({
@@ -237,12 +240,14 @@ function ActiveSlide({
     onPlayerRelease,
     onPlayingChange,
     onTimeUpdate,
+    onPlayToEnd,
   });
   callbacksRef.current = {
     onPlayerReady,
     onPlayerRelease,
     onPlayingChange,
     onTimeUpdate,
+    onPlayToEnd,
   };
 
   // setup はプレーヤー生成時に一度だけ走るので、その時点の音量を ref で渡す
@@ -257,6 +262,32 @@ function ActiveSlide({
     },
   );
 
+  // 最初のフレームが描画されるまで VideoView を透明にしておき、
+  // 下に敷いてあるサムネイルから黒い空白を挟まずに切り替える
+  const videoOpacity = useRef(new Animated.Value(0)).current;
+  const revealedRef = useRef(false);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const revealVideo = useCallback(() => {
+    if (revealedRef.current) return;
+    revealedRef.current = true;
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    Animated.timing(videoOpacity, {
+      toValue: 1,
+      duration: 150,
+      useNativeDriver: true,
+    }).start();
+  }, [videoOpacity]);
+
+  useEffect(() => {
+    return () => {
+      if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
+    };
+  }, []);
+
   // 音量スライダーの変更をアクティブなプレーヤーへ反映
   useEffect(() => {
     player.volume = volume;
@@ -269,28 +300,45 @@ function ActiveSlide({
 
   useEffect(() => {
     const playingSub = player.addListener("playingChange", (e) => {
-      callbacksRef.current.onPlayingChange(e.isPlaying);
+      callbacksRef.current.onPlayingChange(player, e.isPlaying);
     });
 
     const timeSub = player.addListener("timeUpdate", (e) => {
       callbacksRef.current.onTimeUpdate(e.currentTime, player.duration || 0);
     });
 
+    const statusSub = player.addListener("statusChange", (e) => {
+      if (e.status !== "readyToPlay") return;
+      // onFirstFrameRender が届かない場合の保険（通常は最初のフレームで先に表示される）
+      if (revealedRef.current || fallbackTimerRef.current) return;
+      fallbackTimerRef.current = setTimeout(() => {
+        fallbackTimerRef.current = null;
+        revealVideo();
+      }, 500);
+    });
+
+    const playToEndSub = player.addListener("playToEnd", () => {
+      callbacksRef.current.onPlayToEnd();
+    });
+
     return () => {
       playingSub.remove();
       timeSub.remove();
+      statusSub.remove();
+      playToEndSub.remove();
     };
-  }, [player]);
+  }, [player, revealVideo]);
 
   return (
-    <View className="justify-center bg-black" style={{ width, height }}>
+    <Animated.View style={{ width, height, opacity: videoOpacity }}>
       <VideoView
         player={player}
-        style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+        style={{ flex: 1 }}
         contentFit="contain"
         nativeControls={false}
+        onFirstFrameRender={revealVideo}
       />
-    </View>
+    </Animated.View>
   );
 }
 
@@ -310,9 +358,13 @@ const VideoSlide = React.memo(function VideoSlide({
   onPlayerRelease,
   onPlayingChange,
   onTimeUpdate,
+  onPlayToEnd,
 }: VideoSlideProps) {
   return (
     <View className="bg-black" style={{ width, height }}>
+      {/* サムネイルは常に最下層へ。切り替え時もアンマウントされない */}
+      <SlideThumbnail item={item} />
+
       {isActive ? (
         <ActiveSlide
           key={`${item.id}:${item.mediaUrl}`}
@@ -324,10 +376,9 @@ const VideoSlide = React.memo(function VideoSlide({
           onPlayerRelease={onPlayerRelease}
           onPlayingChange={onPlayingChange}
           onTimeUpdate={onTimeUpdate}
+          onPlayToEnd={onPlayToEnd}
         />
-      ) : (
-        <PlaceholderSlide item={item} width={width} height={height} />
-      )}
+      ) : null}
 
       {/* Tap background（コントロール表示の切替）。
           ページ内に置くことで FlatList の横スクロール操作と両立させる */}
@@ -383,6 +434,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastOffsetXRef = useRef(0);
   const controlsOpacity = useRef(new Animated.Value(1)).current;
+  // 非表示にするときのフェード時間。スワイプ時は 0（即座に隠す）にする
+  const controlsFadeDurationRef = useRef(220);
 
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -459,13 +512,23 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     scheduleHide();
   }, [scheduleHide]);
 
+  // スワイプ開始・ページ切り替え時はコントロール（再生ボタン群）を即座に隠す。
+  // 自動非表示タイマーもクリアし、ユーザーが画面をタップするまで出さない。
+  const hideControlsImmediately = useCallback(() => {
+    clearHideTimer();
+    controlsFadeDurationRef.current = 0;
+    setVolumeOpen(false);
+    setControlsVisible(false);
+  }, [clearHideTimer]);
+
   // Fade controls
   useEffect(() => {
     Animated.timing(controlsOpacity, {
       toValue: controlsVisible ? 1 : 0,
-      duration: 220,
+      duration: controlsVisible ? 220 : controlsFadeDurationRef.current,
       useNativeDriver: true,
     }).start();
+    if (controlsVisible) controlsFadeDurationRef.current = 220;
   }, [controlsVisible, controlsOpacity]);
 
   useEffect(() => {
@@ -473,7 +536,6 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       scheduleHide();
     } else {
       clearHideTimer();
-      setControlsVisible(true);
     }
     return clearHideTimer;
   }, [playing, scheduleHide, clearHideTimer]);
@@ -534,9 +596,14 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     if (activePlayerRef.current === player) activePlayerRef.current = null;
   }, []);
 
-  const handlePlayingChange = useCallback((next: boolean) => {
-    setPlaying(next);
-  }, []);
+  const handlePlayingChange = useCallback(
+    (player: VideoPlayer, next: boolean) => {
+      // 入れ替わりで外れたプレーヤーからの遅延イベントは無視する
+      if (activePlayerRef.current !== player) return;
+      setPlaying(next);
+    },
+    [],
+  );
 
   const handleTimeUpdate = useCallback(
     (time: number, nextDuration: number) => {
@@ -546,7 +613,13 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     [],
   );
 
-  // 表示アイテムが切り替わったら、新しいアイテム向けに状態をリセットする
+  // 再生が終端に達したらコントロールを表示する（playingChange(false) では自動表示しない）
+  const handlePlayToEnd = useCallback(() => {
+    showControls();
+  }, [showControls]);
+
+  // 表示アイテムが切り替わったら、新しいアイテム向けに状態をリセットする。
+  // 切り替え直後はコントロールを自動で出し直さない（タップしたときだけ表示）。
   const previousIndexRef = useRef(currentIndex);
   useEffect(() => {
     if (previousIndexRef.current === currentIndex) return;
@@ -556,13 +629,11 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     setCurrentTime(0);
     setDuration(0);
     setPlaying(true);
-    setControlsVisible(true);
-    setVolumeOpen(false);
+    hideControlsImmediately();
     setIsSliding(false);
     setDownloading(false);
     setSharing(false);
-    scheduleHide();
-  }, [currentIndex, scheduleHide]);
+  }, [currentIndex, hideControlsImmediately]);
 
   // ----------------------------------------
   // Horizontal pager
@@ -592,9 +663,15 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     [],
   );
 
+  const handleScrollBeginDrag = useCallback(() => {
+    // スワイプを始めた瞬間にコントロールを隠す
+    hideControlsImmediately();
+  }, [hideControlsImmediately]);
+
   const handleMomentumScrollBegin = useCallback(() => {
     clearSettleTimer();
-  }, [clearSettleTimer]);
+    hideControlsImmediately();
+  }, [clearSettleTimer, hideControlsImmediately]);
 
   const handleMomentumScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -666,10 +743,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   const handleBackgroundTap = useCallback(() => {
     if (controlsVisibleRef.current) {
-      if (playingRef.current) {
-        setControlsVisible(false);
-        clearHideTimer();
-      }
+      // 再生中だけでなく一時停止中・再生終了後も、画面タップでコントロールを隠す
+      setControlsVisible(false);
+      clearHideTimer();
     } else {
       showControls();
     }
@@ -688,6 +764,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
         onPlayerRelease={handlePlayerRelease}
         onPlayingChange={handlePlayingChange}
         onTimeUpdate={handleTimeUpdate}
+        onPlayToEnd={handlePlayToEnd}
       />
     ),
     [
@@ -700,6 +777,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       handlePlayerRelease,
       handlePlayingChange,
       handleTimeUpdate,
+      handlePlayToEnd,
     ],
   );
 
@@ -952,9 +1030,11 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
           windowSize={3}
           initialNumToRender={1}
           maxToRenderPerBatch={2}
+          removeClippedSubviews={false}
           initialScrollIndex={currentIndex > 0 ? currentIndex : undefined}
           scrollEventThrottle={16}
           onScroll={handleScroll}
+          onScrollBeginDrag={handleScrollBeginDrag}
           onMomentumScrollBegin={handleMomentumScrollBegin}
           onMomentumScrollEnd={handleMomentumScrollEnd}
           onScrollEndDrag={handleScrollEndDrag}
