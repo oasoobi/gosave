@@ -49,7 +49,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
     const availableSlots = maxConcurrentDownloads - downloadingCount;
     if (availableSlots <= 0) return;
 
-    const nextPendings = queue.filter(q => q.status === "pending").slice(0, availableSlots);
+    const nextPendings = queue.filter(q => q.status === "queued").slice(0, availableSlots);
     if (nextPendings.length === 0) return;
 
     nextPendings.forEach(next => {
@@ -77,7 +77,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
         })
         .catch((err) => {
           setQueue(qs => qs.map(q =>
-            q.id === next.id ? { ...q, status: err.name === "DownloadCancelledError" ? "cancelled" : "failed", error: err.message } : q
+            q.id === next.id ? { ...q, status: err?.name === "DownloadCancelledError" ? "cancelled" : "failed", error: err?.message } : q
           ));
         });
     });
