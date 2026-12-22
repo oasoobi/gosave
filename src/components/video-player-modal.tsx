@@ -66,6 +66,10 @@ import {
   type DownloadProgress,
   type DownloadQuality,
 } from "@/engine/download";
+import {
+  getShareVideoExtension,
+  getShareVideoFilename,
+} from "@/lib/share-filename";
 
 type Props = {
   item: ScrapedItem;
@@ -477,12 +481,9 @@ export function VideoPlayerModal({ item, onClose }: Props) {
         return;
       }
 
-      const ext =
-        item.mediaUrl.split("?")[0].split(".").pop()?.toLowerCase() || "mp4";
-      const safeName = (item.title || "video")
-        .replace(/[\\/:*?"<>|]/g, "_")
-        .slice(0, 60);
-      const dest = new File(Paths.cache, `${safeName}.${ext}`);
+      const filename = getShareVideoFilename(item.mediaUrl, item.title);
+      const ext = getShareVideoExtension(item.mediaUrl, item.title);
+      const dest = new File(Paths.cache, filename);
       if (dest.exists) dest.delete();
 
       const file = await File.downloadFileAsync(item.mediaUrl, dest, {
