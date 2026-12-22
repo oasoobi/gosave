@@ -36,8 +36,8 @@ jobs:
       - name: Build unsigned app
         run: |
           xcodebuild \
-            -workspace ios/gosave.xcworkspace \
-            -scheme gosave \
+            -workspace ios/GoSave.xcworkspace \
+            -scheme GoSave \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
@@ -47,18 +47,18 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="ios/build/Build/Products/Release-iphoneos/gosave.app"
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/GoSave.app"
           test -d "$APP_PATH"
           mkdir -p package/Payload
           cp -R "$APP_PATH" package/Payload/
-          (cd package && /usr/bin/zip -qr ../gosave-unsigned.ipa Payload)
+          (cd package && /usr/bin/zip -qr ../GoSave-unsigned.ipa Payload)
           /usr/bin/unzip -tq gosave-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: gosave-unsigned-ipa
-          path: gosave-unsigned.ipa
+          name: GoSave-unsigned-ipa
+          path: GoSave-unsigned.ipa
           if-no-files-found: error
 
       - name: Publish nightly release
