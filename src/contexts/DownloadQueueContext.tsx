@@ -8,7 +8,7 @@ export type QueueItem = {
   id: string;
   item: ScrapedItem;
   quality?: DownloadQuality;
-  status: "pending" | "downloading" | "completed" | "failed" | "cancelled" | "queued";
+  status: "downloading" | "completed" | "failed" | "cancelled" | "queued";
   progress: DownloadProgress | null;
   error?: string;
   handle?: DownloadHandle;
@@ -35,7 +35,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
         id: `${item.mediaUrl}_${Date.now()}`,
         item,
         quality,
-        status: "pending",
+        status: "queued",
         progress: null,
       }
     ]);
@@ -44,7 +44,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
   // ダウンロード処理（直列実行）
   useEffect(() => {
     if (isProcessing.current) return;
-    const next = queue.find(q => q.status === "pending");
+    const next = queue.find(q => q.status === "queued");
     if (!next) return;
 
     isProcessing.current = true;
