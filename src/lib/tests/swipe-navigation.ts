@@ -6,16 +6,11 @@
 
 import type { ScrapedItem } from "../../engine/types";
 import {
-  SWIPE_COMMIT_DISTANCE,
-  SWIPE_START_DISTANCE,
   clampItemIndex,
   filterPlayableItems,
   findItemIndex,
-  getAdjacentIndex,
-  getSwipeDirection,
-  getSwipeFeedbackOffset,
+  getPageIndexForOffset,
   hasPlayableMedia,
-  resolveSwipeIndex,
 } from "../swipe-navigation";
 
 let passed = 0;
@@ -54,56 +49,24 @@ eq("clamp: empty list", clampItemIndex(0, 0), -1);
 eq("clamp: negative count", clampItemIndex(0, -3), -1);
 eq("clamp: NaN count", clampItemIndex(0, Number.NaN), -1);
 
-// ---- getAdjacentIndex ----
-eq("adjacent: middle next", getAdjacentIndex(1, "next", 4), 2);
-eq("adjacent: middle previous", getAdjacentIndex(1, "previous", 4), 0);
-eq("adjacent: first previous stays", getAdjacentIndex(0, "previous", 4), 0);
-eq("adjacent: last next stays", getAdjacentIndex(3, "next", 4), 3);
-eq("adjacent: single item next stays", getAdjacentIndex(0, "next", 1), 0);
-eq("adjacent: single item previous stays", getAdjacentIndex(0, "previous", 1), 0);
-eq("adjacent: empty list", getAdjacentIndex(0, "next", 0), -1);
-eq("adjacent: out-of-range current clamps", getAdjacentIndex(10, "previous", 4), 2);
-
-// ---- getSwipeDirection ----
-eq("direction: left commits next", getSwipeDirection(-80, 0), "next");
-eq("direction: right commits previous", getSwipeDirection(80, 0), "previous");
-eq("direction: exact threshold next", getSwipeDirection(-SWIPE_COMMIT_DISTANCE, 0), "next");
-eq(
-  "direction: just below threshold",
-  getSwipeDirection(-(SWIPE_COMMIT_DISTANCE - 1), 0),
-  null,
-);
-eq("direction: vertical drag ignored", getSwipeDirection(-80, 60), null);
-eq("direction: diagonal within ratio", getSwipeDirection(-80, 20), "next");
-eq("direction: diagonal over ratio", getSwipeDirection(-80, 60), null);
-eq("direction: NaN dx", getSwipeDirection(Number.NaN, 0), null);
-eq("direction: Infinity dy", getSwipeDirection(-80, Number.POSITIVE_INFINITY), null);
-eq("direction: start threshold", getSwipeDirection(-SWIPE_START_DISTANCE, 0, SWIPE_START_DISTANCE), "next");
-
-// ---- resolveSwipeIndex ----
-eq("resolve: swipe left goes next", resolveSwipeIndex(1, -100, 0, 4), 2);
-eq("resolve: swipe right goes previous", resolveSwipeIndex(2, 100, 0, 4), 1);
-eq("resolve: first + right stays first", resolveSwipeIndex(0, 100, 0, 4), 0);
-eq("resolve: last + left stays last", resolveSwipeIndex(3, -100, 0, 4), 3);
-eq("resolve: single item disabled", resolveSwipeIndex(0, -100, 0, 1), 0);
-eq("resolve: single item right disabled", resolveSwipeIndex(0, 100, 0, 1), 0);
-eq("resolve: short swipe stays", resolveSwipeIndex(1, -30, 0, 4), 1);
-eq("resolve: vertical swipe stays", resolveSwipeIndex(1, -100, 120, 4), 1);
-eq("resolve: empty list", resolveSwipeIndex(0, -100, 0, 0), -1);
-eq("resolve: custom threshold", resolveSwipeIndex(1, -30, 0, 4, 20), 2);
-eq("resolve: out-of-range current clamps then moves", resolveSwipeIndex(99, 100, 0, 4), 2);
-eq("resolve: NaN dx stays", resolveSwipeIndex(1, Number.NaN, 0, 4), 1);
-
-// ---- getSwipeFeedbackOffset ----
-eq("feedback: below start distance is 0", getSwipeFeedbackOffset(-5, 0, 1, 4, 400), 0);
-eq("feedback: vertical drag is 0", getSwipeFeedbackOffset(-40, 40, 1, 4, 400), 0);
-eq("feedback: middle left follows", getSwipeFeedbackOffset(-100, 0, 1, 4, 400), -40);
-eq("feedback: capped by limit", getSwipeFeedbackOffset(-1000, 0, 1, 4, 400), -72);
-eq("feedback: small viewport limit", getSwipeFeedbackOffset(-1000, 0, 1, 4, 200), -40);
-eq("feedback: first item right has resistance", getSwipeFeedbackOffset(100, 0, 0, 4, 400), 15);
-eq("feedback: last item left has resistance", getSwipeFeedbackOffset(-100, 0, 3, 4, 400), -15);
-eq("feedback: single item right has resistance", getSwipeFeedbackOffset(100, 0, 0, 1, 400), 15);
-eq("feedback: empty list is 0", getSwipeFeedbackOffset(-100, 0, 0, 0, 400), 0);
+// ---- getPageIndexForOffset ----
+eq("page index: offset 0", getPageIndexForOffset(0, 400, 4), 0);
+eq("page index: exact page 2", getPageIndexForOffset(800, 400, 4), 2);
+eq("page index: less than half stays", getPageIndexForOffset(190, 400, 4), 0);
+eq("page index: half rounds next", getPageIndexForOffset(200, 400, 4), 1);
+eq("page index: more than half goes next", getPageIndexForOffset(210, 400, 4), 1);
+eq("page index: last page", getPageIndexForOffset(1200, 400, 4), 3);
+eq("page index: beyond last clamps", getPageIndexForOffset(5000, 400, 4), 3);
+eq("page index: negative bounce clamps to first", getPageIndexForOffset(-120, 400, 4), 0);
+eq("page index: NaN offset falls back to first", getPageIndexForOffset(Number.NaN, 400, 4), 0);
+eq("page index: Infinity offset falls back to first", getPageIndexForOffset(Number.POSITIVE_INFINITY, 400, 4), 0);
+eq("page index: zero width falls back to first", getPageIndexForOffset(800, 0, 4), 0);
+eq("page index: negative width falls back to first", getPageIndexForOffset(800, -400, 4), 0);
+eq("page index: NaN width falls back to first", getPageIndexForOffset(800, Number.NaN, 4), 0);
+eq("page index: empty list", getPageIndexForOffset(0, 400, 0), -1);
+eq("page index: negative count", getPageIndexForOffset(0, 400, -2), -1);
+eq("page index: NaN count", getPageIndexForOffset(0, 400, Number.NaN), -1);
+eq("page index: single page", getPageIndexForOffset(0, 400, 1), 0);
 
 // ---- hasPlayableMedia / filterPlayableItems ----
 eq("playable: media url", hasPlayableMedia(item("a", { mediaUrl: "https://x/v.mp4" })), true);
