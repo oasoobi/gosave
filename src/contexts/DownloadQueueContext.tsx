@@ -86,14 +86,23 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // キャンセル
   const cancelDownload = useCallback((id: string) => {
-    setQueue(qs => {
-      const q = qs.find(q => q.id === id);
-      if (q?.handle) q.handle.cancel();
-      return qs.map(q =>
-        q.id === id ? { ...q, status: "cancelled" } : q
-      );
-    });
-  }, []);
+    const target = queue.find(q => q.id === id);
+    if (!target) return;
+    // 進行中（downloading / queued）の項目だけキャンセルできる
+    if (target.status !== "downloading" && target.status !== "queued") return;
+    // 写真ライブラリへの保存は中断できないため、保存中のキャンセルは受け付けない
+    if (target.status === "downloading" && target.progress?.stage === "saving") return;
+
+    target.handle?.cancel();
+
+    setQueue(qs =>
+      qs.map(q => {
+        if (q.id !== id) return q;
+        if (q.status !== "downloading" && q.status !== "queued") return q;
+        return { ...q, status: "cancelled" };
+      })
+    );
+  }, [queue]);
 
   return (
     <DownloadQueueContext.Provider value={{ queue, addDownload, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads }}>
