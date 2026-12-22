@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,16 @@ const formatTime = (seconds: number) => {
   }
   return `${m}:${String(s).padStart(2, "0")}`;
 };
+
+// コントロールのフェード時間（左上コントロールと中央コントロールで統一）
+const CONTROLS_FADE_DURATION = 220;
+
+// 画面回転直後、FlatList のレイアウト更新と scrollToIndex が落ち着くまで
+// スクロールイベント由来のページ確定を止めておく時間(ms)
+const ROTATION_SETTLE_MS = 400;
+
+// 横スクロール位置をネイティブドライバーで Animated.Value に流し込むため
+const AnimatedFlatList = Animated.FlatList;
 
 // ----------------------------------------
 // Slider (no thumb, grows while touched)
@@ -182,10 +193,12 @@ function PlayerSlider({
 // ----------------------------------------
 // Slides (pages of the horizontal pager)
 // ----------------------------------------
-// 動画プレーヤーは各ページの中に置く（横スライドに追従するのは動画/サムネイルだけ）。
-// 全ページで同じサムネイルを最下層に敷き続け、useVideoPlayer はアクティブなページに
-// だけマウントする。これで隣接ページの音漏れ・メモリ消費を防ぎつつ、
-// スワイプ時にサムネイルの Image がマウントし直されて一瞬黒く抜ける/点滅するのを防ぐ。
+// ページ（FlatList のセル）の中身はサムネイルとタップ領域だけにする。
+// 全ページで同じサムネイルを最下層に敷き続け、スワイプ時にサムネイルの Image が
+// マウントし直されて一瞬黒く抜ける/点滅するのを防ぐ。
+// 動画プレーヤー（ActiveSlide / useVideoPlayer）は FlatList のセルの外に 1 つだけ置く。
+// セルは仮想化や画面回転時の getItemLayout 変化でアンマウントされうるため、
+// ページの中に置くと回転でプレーヤーが作り直されて最初から再生されてしまう。
 
 // サムネイルはアクティブ/非アクティブに関わらず常に同じインスタンスのまま描画し続ける。
 const SlideThumbnail = React.memo(function SlideThumbnail({
@@ -336,41 +349,23 @@ function ActiveSlide({
   );
 }
 
-type VideoSlideProps = ActiveSlideProps & {
-  isActive: boolean;
+type PagerPageProps = {
+  item: PlayableScrapedItem;
+  width: number;
+  height: number;
   onTap: () => void;
 };
 
-const VideoSlide = React.memo(function VideoSlide({
+const PagerPage = React.memo(function PagerPage({
   item,
   width,
   height,
-  isActive,
   onTap,
-  onPlayerReady,
-  onPlayerRelease,
-  onPlayingChange,
-  onTimeUpdate,
-  onPlayToEnd,
-}: VideoSlideProps) {
+}: PagerPageProps) {
   return (
     <View className="bg-black" style={{ width, height }}>
       {/* サムネイルは常に最下層へ。切り替え時もアンマウントされない */}
       <SlideThumbnail item={item} />
-
-      {isActive ? (
-        <ActiveSlide
-          key={`${item.id}:${item.mediaUrl}`}
-          item={item}
-          width={width}
-          height={height}
-          onPlayerReady={onPlayerReady}
-          onPlayerRelease={onPlayerRelease}
-          onPlayingChange={onPlayingChange}
-          onTimeUpdate={onTimeUpdate}
-          onPlayToEnd={onPlayToEnd}
-        />
-      ) : null}
 
       {/* Tap background（コントロール表示の切替）。
           ページ内に置くことで FlatList の横スクロール操作と両立させる */}
@@ -429,6 +424,21 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastOffsetXRef = useRef(0);
   const controlsOpacity = useRef(new Animated.Value(1)).current;
+  // 中央コントロール群＋全画面スクリムのフェード用（左上と同じタイミングで滑らかに消す）
+  const centerControlsOpacity = useRef(new Animated.Value(1)).current;
+  // 横スクロール位置と、現在ページの左端（= currentIndex * width）。
+  // 動画レイヤーはこの差分だけ translateX して、スワイプでページと一緒に動かす
+  const initialPageOffset = Math.max(currentIndex, 0) * width;
+  const scrollX = useRef(new Animated.Value(initialPageOffset)).current;
+  const pageOffsetX = useRef(new Animated.Value(initialPageOffset)).current;
+  const videoTranslateX = useMemo(
+    () => Animated.subtract(pageOffsetX, scrollX),
+    [pageOffsetX, scrollX],
+  );
+  // 画面回転（width/height 変更）直後のガード用
+  const rotationRef = useRef({ width, height });
+  const isRotatingRef = useRef(false);
+  const rotationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -525,10 +535,15 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   }, [clearHideTimer]);
 
   const showControls = useCallback(() => {
+    // 全体が隠れている状態から出すときは、外側のフェードに中央だけ二重に
+    // 掛からないよう、中央はすぐ表示状態（opacity 1）にしておく
+    if (!controlsVisibleRef.current) {
+      centerControlsOpacity.setValue(1);
+    }
     setControlsVisible(true);
     setCenterControlsVisible(true);
     scheduleHide();
-  }, [scheduleHide]);
+  }, [centerControlsOpacity, scheduleHide]);
 
   // スワイプ終了後、コントロールが表示されたままなら自動非表示タイマーをかけ直す
   const resumeAutoHide = useCallback(() => {
@@ -546,10 +561,20 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   useEffect(() => {
     Animated.timing(controlsOpacity, {
       toValue: controlsVisible ? 1 : 0,
-      duration: 220,
+      duration: CONTROLS_FADE_DURATION,
       useNativeDriver: true,
     }).start();
   }, [controlsVisible, controlsOpacity]);
+
+  // 中央コントロール群も左上と同じフェードで表示・非表示にする
+  // （スワイプ開始・ページ切り替え時も即座に消さず滑らかにフェードアウトする）
+  useEffect(() => {
+    Animated.timing(centerControlsOpacity, {
+      toValue: centerControlsVisible ? 1 : 0,
+      duration: CONTROLS_FADE_DURATION,
+      useNativeDriver: true,
+    }).start();
+  }, [centerControlsVisible, centerControlsOpacity]);
 
   useEffect(() => {
     if (playing) {
@@ -602,6 +627,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
       if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      if (rotationTimerRef.current) clearTimeout(rotationTimerRef.current);
     };
   }, []);
 
@@ -677,14 +703,35 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     }
   }, []);
 
-  const handleScroll = useCallback(
+  const handleScrollEvent = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      // 回転直後はネイティブ側のスクロール位置が旧幅のピクセル値のままの瞬間があるので、
+      // その値を現在位置として取り込まない
+      if (isRotatingRef.current) return;
       lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
     },
     [],
   );
 
+  // 横スクロール位置をネイティブドライバーで追従させ、動画レイヤーの translateX に使う
+  const handleScroll = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { x: scrollX } } }],
+        { useNativeDriver: true, listener: handleScrollEvent },
+      ),
+    [scrollX, handleScrollEvent],
+  );
+
   const handleScrollBeginDrag = useCallback(() => {
+    // 回転直後にユーザー自身がスワイプを始めたときは、回転ガードを解いて通常のスワイプにする
+    if (isRotatingRef.current) {
+      isRotatingRef.current = false;
+      if (rotationTimerRef.current) {
+        clearTimeout(rotationTimerRef.current);
+        rotationTimerRef.current = null;
+      }
+    }
     // スワイプを始めた瞬間に中央の再生/±10秒ボタン群だけを隠す（他のコントロールは残す）。
     // スワイプ中に残りのコントロールが自動非表示にならないようタイマーは止めておき、
     // スワイプ終了後に改めてかけ直す。
@@ -693,6 +740,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   }, [clearHideTimer, hideCenterControls]);
 
   const handleMomentumScrollBegin = useCallback(() => {
+    if (isRotatingRef.current) return;
     clearSettleTimer();
     clearHideTimer();
     hideCenterControls();
@@ -701,6 +749,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const handleMomentumScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       clearSettleTimer();
+      // 回転に伴うレイアウト更新で飛んでくるスクロールイベントで誤確定しない
+      if (isRotatingRef.current) return;
       lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
       settleIndexFromOffset(event.nativeEvent.contentOffset.x);
       resumeAutoHide();
@@ -712,6 +762,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const handleScrollEndDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       clearSettleTimer();
+      if (isRotatingRef.current) return;
       lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
       settleTimerRef.current = setTimeout(() => {
         settleTimerRef.current = null;
@@ -724,6 +775,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   const alignScrollToCurrent = useCallback(() => {
     if (totalRef.current <= 0 || currentIndexRef.current < 0) return;
+    lastOffsetXRef.current = currentIndexRef.current * widthRef.current;
     listRef.current?.scrollToIndex({
       index: currentIndexRef.current,
       animated: false,
@@ -738,6 +790,33 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     });
     return () => cancelAnimationFrame(frame);
   }, [width, currentIndex, total, alignScrollToCurrent]);
+
+  // 現在ページの左端（= currentIndex * width）。動画レイヤーは scrollX との差分だけ動かす
+  useLayoutEffect(() => {
+    pageOffsetX.setValue(Math.max(currentIndex, 0) * width);
+  }, [currentIndex, width, pageOffsetX]);
+
+  // 画面回転（width/height 変更）の直後は、FlatList の getItemLayout とページ幅が変わる一方で
+  // ネイティブのスクロール位置は旧幅のピクセル値のままなので、一瞬別ページを指す。
+  // その状態のスクロールイベントでページを確定すると誤ったインデックスになり、
+  // 表示中の動画が切り替わってしまうため、落ち着くまで確定処理を止める。
+  useLayoutEffect(() => {
+    const previous = rotationRef.current;
+    if (previous.width === width && previous.height === height) return;
+    rotationRef.current = { width, height };
+    isRotatingRef.current = true;
+    if (rotationTimerRef.current) clearTimeout(rotationTimerRef.current);
+    // 動画レイヤーは新幅の現在ページ位置に合わせておく（translateX = 0 を保つ）
+    const offset = Math.max(currentIndexRef.current, 0) * width;
+    lastOffsetXRef.current = offset;
+    scrollX.setValue(offset);
+    pageOffsetX.setValue(offset);
+    rotationTimerRef.current = setTimeout(() => {
+      rotationTimerRef.current = null;
+      isRotatingRef.current = false;
+      alignScrollToCurrent();
+    }, ROTATION_SETTLE_MS);
+  }, [width, height, scrollX, pageOffsetX, alignScrollToCurrent]);
 
   const lastLayoutWidthRef = useRef(width);
   const handleListLayout = useCallback(() => {
@@ -780,37 +859,18 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   }, [clearHideTimer, showControls]);
 
   const renderItem = useCallback(
-    ({ item, index: pageIndex }: ListRenderItemInfo<PlayableScrapedItem>) => (
-      <VideoSlide
+    ({ item }: ListRenderItemInfo<PlayableScrapedItem>) => (
+      <PagerPage
         item={item}
         width={width}
         height={height}
-        isActive={pageIndex === currentIndex}
         onTap={handleBackgroundTap}
-        onPlayerReady={handlePlayerReady}
-        onPlayerRelease={handlePlayerRelease}
-        onPlayingChange={handlePlayingChange}
-        onTimeUpdate={handleTimeUpdate}
-        onPlayToEnd={handlePlayToEnd}
       />
     ),
-    [
-      width,
-      height,
-      currentIndex,
-      handleBackgroundTap,
-      handlePlayerReady,
-      handlePlayerRelease,
-      handlePlayingChange,
-      handleTimeUpdate,
-      handlePlayToEnd,
-    ],
+    [width, height, handleBackgroundTap],
   );
 
-  const extraData = useMemo(
-    () => ({ currentIndex, width, height }),
-    [currentIndex, width, height],
-  );
+  const extraData = useMemo(() => ({ width, height }), [width, height]);
 
   if (!currentItem) return null;
 
@@ -1043,9 +1103,10 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       <StatusBar hidden />
 
       <View className="flex-1 bg-black">
-        {/* 動画ページ（横スライドするレイヤー）。
-            コントロール類はこの外側に固定で重ね、横移動の transform も key 再マウントも受けないようにする */}
-        <FlatList<PlayableScrapedItem>
+        {/* サムネイルのページ（横スライドするレイヤー）。
+            動画プレーヤーとコントロール類はこの外側に固定で重ね、横移動の transform も
+            FlatList のセル再レイアウトによる再マウントも受けないようにする */}
+        <AnimatedFlatList<PlayableScrapedItem>
           ref={listRef}
           data={items}
           keyExtractor={keyExtractor}
@@ -1074,13 +1135,48 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
           style={{ flex: 1 }}
         />
 
+        {/* アクティブな動画レイヤー。FlatList のセル（仮想化や回転時のレイアウト更新で
+            アンマウントされうる）の外に置いているので、画面を回転しても
+            useVideoPlayer は破棄されず再生位置が維持される。
+            位置はスクロールに合わせて translateX でページと一緒に動かす */}
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width,
+            height,
+            transform: [{ translateX: videoTranslateX }],
+          }}
+        >
+          <ActiveSlide
+            key={`${currentItem.id}:${currentItem.mediaUrl}`}
+            item={currentItem}
+            width={width}
+            height={height}
+            onPlayerReady={handlePlayerReady}
+            onPlayerRelease={handlePlayerRelease}
+            onPlayingChange={handlePlayingChange}
+            onTimeUpdate={handleTimeUpdate}
+            onPlayToEnd={handlePlayToEnd}
+          />
+        </Animated.View>
+
         {/* Controls（動画のスライドに追従させない固定オーバーレイ） */}
         <Animated.View
           className="absolute inset-0"
           style={{ opacity: controlsOpacity }}
           pointerEvents={controlsVisible ? "box-none" : "none"}
         >
-          <View pointerEvents="none" className="absolute inset-0 bg-black/30" />
+          {/* 全画面スクリム。中央コントロール群と同じフェードに合わせ、
+              スワイプで中央コントロールを隠すと一緒に消えて動画を暗くしない
+              （上部・下部のボタン類はそれぞれの Glass 背景の上に残る） */}
+          <Animated.View
+            pointerEvents="none"
+            className="absolute inset-0 bg-black/30"
+            style={{ opacity: centerControlsOpacity }}
+          />
 
           {/* Top left: close + action pill */}
           {!volumeOpen && (
@@ -1206,13 +1302,14 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
             </Pressable>
           </GlassView>
 
-          {/* Center controls（スワイプ中・切り替え直後は中央の再生/±10秒ボタン群だけを隠す） */}
-          <View
+          {/* Center controls（スワイプ中・切り替え直後は中央の再生/±10秒ボタン群だけを隠す）
+              左上コントロールと同じフェードで滑らかに表示・非表示にする */}
+          <Animated.View
             pointerEvents={centerControlsVisible ? "box-none" : "none"}
             className="absolute inset-0 flex-row items-center justify-center"
             style={{
               gap: isLandscape ? 120 : 44,
-              opacity: centerControlsVisible ? 1 : 0,
+              opacity: centerControlsOpacity,
             }}
           >
             <GlassView
@@ -1256,7 +1353,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
                 <Icon name="goforward.10" size={30} />
               </Pressable>
             </GlassView>
-          </View>
+          </Animated.View>
 
           {/* Bottom: title + seek row */}
           <View
