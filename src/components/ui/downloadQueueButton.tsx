@@ -7,6 +7,7 @@ import {
   HStack,
   Image,
   NavigationStack,
+  ProgressView,
   RNHostView,
   Section,
   Spacer,
@@ -14,8 +15,10 @@ import {
   VStack,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityLabel,
   buttonBorderShape,
   buttonStyle,
+  controlSize,
   cornerRadius,
   font,
   foregroundStyle,
@@ -185,13 +188,53 @@ export function DownloadQueueButton() {
 
                           <HStack>
                             {item.status === 'downloading' ? (
-                              <Gauge value={gaugeValue} modifiers={[
-                                gaugeStyle("circularCapacity"),
-                                scaleEffect(0.4),
-                                foregroundStyle(PlatformColor("label"))
-                              ]} />
+                              item.progress?.stage === 'saving' ? (
+                                // 写真ライブラリへの保存は中断できないため、保存中は停止ボタンを出さない
+                                <ProgressView
+                                  modifiers={[
+                                    controlSize('small'),
+                                    accessibilityLabel('保存中'),
+                                  ]}
+                                />
+                              ) : (
+                                // 円形プログレスリングの中央に停止アイコンを表示し、タップでキャンセル
+                                <Button
+                                  onPress={() => cancelDownload(item.id)}
+                                  modifiers={[
+                                    buttonStyle('plain'),
+                                    accessibilityLabel('ダウンロードをキャンセル'),
+                                  ]}
+                                >
+                                  <Gauge
+                                    value={gaugeValue}
+                                    currentValueLabel={
+                                      <Image
+                                        systemName="stop.fill"
+                                        size={18}
+                                        color={PlatformColor('label')}
+                                      />
+                                    }
+                                    modifiers={[
+                                      gaugeStyle('circularCapacity'),
+                                      scaleEffect(0.4),
+                                      foregroundStyle(PlatformColor('label')),
+                                    ]}
+                                  />
+                                </Button>
+                              )
                             ) : item.status === 'queued' ? (
-                              <Image systemName="clock" />
+                              <Button
+                                onPress={() => cancelDownload(item.id)}
+                                modifiers={[
+                                  buttonStyle('plain'),
+                                  accessibilityLabel('待機中のダウンロードをキャンセル'),
+                                ]}
+                              >
+                                <Image
+                                  systemName="clock"
+                                  color={PlatformColor('secondaryLabel')}
+                                />
+                              </Button>
                             ) : item.status === 'completed' ? (
                               <Image
                                 systemName="checkmark.circle.fill"
@@ -204,15 +247,6 @@ export function DownloadQueueButton() {
                               />
                             ) : (
                               <Image systemName="xmark.circle" />
-                            )}
-
-                            {item.status === 'downloading' && (
-                              <Button
-                                label="キャンセル"
-                                systemImage="xmark"
-                                onPress={() => cancelDownload(item.id)}
-                                modifiers={[labelStyle('iconOnly'),foregroundStyle(PlatformColor("label"))]}
-                              />
                             )}
                           </HStack>
                         </HStack>
