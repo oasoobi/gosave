@@ -17,6 +17,7 @@ import {
   LayoutAnimation,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   StatusBar,
   Text,
@@ -468,6 +469,24 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     });
     return () => subscription.remove();
   }, [syncSystemVolume]);
+
+  // iOS では MPVolumeView をウィンドウに置くとシステム音量 HUD が出なくなる。
+  // ネイティブ実装（VolumeManager.m）では setVolume の showUI: false も
+  // showNativeVolumeUI({ enabled: false }) も同じ showVolumeUI:NO を呼ぶが、
+  // setVolume は隠すビューの追加を非同期に予約した直後に音量を変更するため、
+  // 最初の操作で一瞬 HUD が出る余地がある。プレイヤー表示時に先に隠しておき、
+  // 閉じたとき（アンマウント時）に元へ戻す。
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    VolumeManager.showNativeVolumeUI({ enabled: false }).catch((error) => {
+      console.warn("Volume UI hide error:", error);
+    });
+    return () => {
+      VolumeManager.showNativeVolumeUI({ enabled: true }).catch((error) => {
+        console.warn("Volume UI restore error:", error);
+      });
+    };
+  }, []);
 
   // ----------------------------------------
   // Open / close / orientation
@@ -926,8 +945,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     const next = clampVolume(value);
     setVolume(next);
     // スライダーの値をそのままシステム音量へ反映する。
-    // showUI: true で OS の音量 UI は通常どおり出す（音量ボタン操作とも同じ振る舞い）
-    VolumeManager.setVolume(next, { showUI: true }).catch((error) => {
+    // showUI: false で OS の音量 HUD を出さずに音量だけ変更する
+    VolumeManager.setVolume(next, { showUI: false }).catch((error) => {
       console.warn("Volume set error:", error);
     });
   };
