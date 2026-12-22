@@ -333,8 +333,19 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
   // Playback controls
   const togglePlayback = () => {
-    if (playing) player.pause();
-    else player.play();
+    if (playing) {
+      player.pause();
+    } else {
+      // 終端にいる場合は最初に戻す(誤差があるので少し余裕を持たせる)
+      const isEnded =
+        player.duration > 0 && player.currentTime >= player.duration - 0.5;
+
+      if (isEnded) {
+        player.replay();
+        setCurrentTime(0); // シークバーをすぐ0に戻す
+      }
+      player.play();
+    }
     showControls();
   };
 
