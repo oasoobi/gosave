@@ -26,6 +26,7 @@ import {
   gaugeStyle,
   labelStyle,
   lineLimit,
+  listRowInsets,
   navigationBarTitleDisplayMode,
   navigationTitle,
   presentationDetents,
@@ -139,7 +140,7 @@ export function DownloadQueueButton() {
                       const sizeLabel = formatDownloadSize(item.progress);
 
                       return (
-                        <HStack key={item.id} spacing={12}>
+                        <HStack key={item.id} spacing={12}　modifiers={[listRowInsets({ top: 10, leading: 16, bottom: 10, trailing: 16 })]}>
                           <Thumbnail id={String(item.id)} url={item.item.image} />
 
                           <VStack alignment="leading" spacing={4}>
@@ -217,6 +218,7 @@ export function DownloadQueueButton() {
                                     modifiers={[
                                       gaugeStyle('circularCapacity'),
                                       scaleEffect(0.4),
+                                      frame({ width: 28, height: 28, alignment: 'center' }),
                                       foregroundStyle(PlatformColor('label')),
                                     ]}
                                   />
