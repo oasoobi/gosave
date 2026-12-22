@@ -82,7 +82,7 @@ export function SettingsButton() {
           >
             <Form
                 modifiers={[
-                  navigationTitle('ダウンロード'),
+                  navigationTitle('設定'),
                   navigationBarTitleDisplayMode('inline'),
                   scrollContentBackground(
                     detent === 'medium' ? 'hidden' : 'automatic'
