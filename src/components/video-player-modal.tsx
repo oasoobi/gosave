@@ -1,10 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system"; // SDK 54+ の新API
+import { Image } from "expo-image";
 import {
   ActivityIndicator,
   Alert,
   Animated,
+  FlatList,
+  LayoutAnimation,
   Modal,
   PanResponder,
   Pressable,
@@ -12,69 +21,25 @@ import {
   Text,
   View,
   useWindowDimensions,
-  LayoutAnimation,
-  StyleProp,
-  ViewStyle,
+  type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { GlassView } from "./glass-view";
 import { Icon } from "./icon";
 
-function GlassButton({
-  onPress,
-  disabled,
-  className,
-  style,
-  children,
-}: {
-  onPress: () => void;
-  disabled?: boolean;
-  className?: string;
-  style?: StyleProp<ViewStyle>;
-  children: React.ReactNode;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => ({
-        opacity: pressed ? 0.7 : 1,
-        transform: [{ scale: pressed ? 0.92 : 1 }],
-      })}
-    >
-      <GlassView
-        glassEffectStyle="regular"
-        colorScheme="dark"
-        className={className}
-        style={style}
-        pointerEvents="none"
-      >
-        <View className="flex-1 items-center justify-center">{children}</View>
-      </GlassView>
-    </Pressable>
-  );
-}
-
-import { VideoView, useVideoPlayer } from "expo-video";
+import { VideoView, useVideoPlayer, type VideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
-import {
-  downloadMedia,
-  DownloadCancelledError,
-  getHlsQualities,
-  type DownloadProgress,
-  type DownloadQuality,
-} from "@/engine/download";
+import { useDownloadQueue } from "@/contexts/DownloadQueueContext";
+import { getHlsQualities, type DownloadProgress } from "@/engine/download";
 import {
   getShareVideoExtension,
   getShareVideoFilename,
 } from "@/lib/share-filename";
 import {
   clampItemIndex,
-  getSwipeDirection,
-  getSwipeFeedbackOffset,
-  resolveSwipeIndex,
-  SWIPE_START_DISTANCE,
+  getPageIndexForOffset,
   type PlayableScrapedItem,
 } from "@/lib/swipe-navigation";
 
@@ -83,16 +48,6 @@ type Props = {
   index: number;
   onIndexChange: (index: number) => void;
   onClose: () => void;
-};
-
-type ContentProps = {
-  item: PlayableScrapedItem;
-  position: number;
-  total: number;
-  volume: number;
-  onVolumeChange: (value: number) => void;
-  onClose: () => void;
-  onSliderActiveChange: (active: boolean) => void;
 };
 
 const formatTime = (seconds: number) => {
@@ -223,49 +178,286 @@ function PlayerSlider({
 }
 
 // ----------------------------------------
-// Icon helper moved to icon.tsx
+// Slides (pages of the horizontal pager)
 // ----------------------------------------
+// 動画プレーヤーは各ページの中に置く（横スライドに追従するのは動画/サムネイルだけ）。
+// 非アクティブなページはサムネイルのみを描画し、useVideoPlayer はアクティブなページに
+// だけマウントする。これで隣接ページの音漏れ・メモリ消費を防ぐ。
+
+function PlaceholderSlide({
+  item,
+  width,
+  height,
+}: {
+  item: PlayableScrapedItem;
+  width: number;
+  height: number;
+}) {
+  return (
+    <View
+      className="items-center justify-center bg-black"
+      style={{ width, height }}
+    >
+      {item.image ? (
+        <Image
+          source={{ uri: item.image }}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          contentFit="contain"
+          transition={0}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+type ActiveSlideProps = {
+  item: PlayableScrapedItem;
+  width: number;
+  height: number;
+  volume: number;
+  onPlayerReady: (player: VideoPlayer) => void;
+  onPlayerRelease: (player: VideoPlayer) => void;
+  onPlayingChange: (playing: boolean) => void;
+  onTimeUpdate: (currentTime: number, duration: number) => void;
+};
+
+function ActiveSlide({
+  item,
+  width,
+  height,
+  volume,
+  onPlayerReady,
+  onPlayerRelease,
+  onPlayingChange,
+  onTimeUpdate,
+}: ActiveSlideProps) {
+  // プレーヤーを作り直さずに最新のコールバックを参照する
+  const callbacksRef = useRef({
+    onPlayerReady,
+    onPlayerRelease,
+    onPlayingChange,
+    onTimeUpdate,
+  });
+  callbacksRef.current = {
+    onPlayerReady,
+    onPlayerRelease,
+    onPlayingChange,
+    onTimeUpdate,
+  };
+
+  // setup はプレーヤー生成時に一度だけ走るので、その時点の音量を ref で渡す
+  const initialVolumeRef = useRef(volume);
+
+  const player = useVideoPlayer(
+    { uri: item.mediaUrl, headers: item.mediaHeaders },
+    (p) => {
+      p.volume = initialVolumeRef.current;
+      p.play();
+      p.timeUpdateEventInterval = 0.25;
+    },
+  );
+
+  // 音量スライダーの変更をアクティブなプレーヤーへ反映
+  useEffect(() => {
+    player.volume = volume;
+  }, [player, volume]);
+
+  useEffect(() => {
+    callbacksRef.current.onPlayerReady(player);
+    return () => callbacksRef.current.onPlayerRelease(player);
+  }, [player]);
+
+  useEffect(() => {
+    const playingSub = player.addListener("playingChange", (e) => {
+      callbacksRef.current.onPlayingChange(e.isPlaying);
+    });
+
+    const timeSub = player.addListener("timeUpdate", (e) => {
+      callbacksRef.current.onTimeUpdate(e.currentTime, player.duration || 0);
+    });
+
+    return () => {
+      playingSub.remove();
+      timeSub.remove();
+    };
+  }, [player]);
+
+  return (
+    <View className="justify-center bg-black" style={{ width, height }}>
+      <VideoView
+        player={player}
+        style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+        contentFit="contain"
+        nativeControls={false}
+      />
+    </View>
+  );
+}
+
+type VideoSlideProps = ActiveSlideProps & {
+  isActive: boolean;
+  onTap: () => void;
+};
+
+const VideoSlide = React.memo(function VideoSlide({
+  item,
+  width,
+  height,
+  isActive,
+  volume,
+  onTap,
+  onPlayerReady,
+  onPlayerRelease,
+  onPlayingChange,
+  onTimeUpdate,
+}: VideoSlideProps) {
+  return (
+    <View className="bg-black" style={{ width, height }}>
+      {isActive ? (
+        <ActiveSlide
+          key={`${item.id}:${item.mediaUrl}`}
+          item={item}
+          width={width}
+          height={height}
+          volume={volume}
+          onPlayerReady={onPlayerReady}
+          onPlayerRelease={onPlayerRelease}
+          onPlayingChange={onPlayingChange}
+          onTimeUpdate={onTimeUpdate}
+        />
+      ) : (
+        <PlaceholderSlide item={item} width={width} height={height} />
+      )}
+
+      {/* Tap background（コントロール表示の切替）。
+          ページ内に置くことで FlatList の横スクロール操作と両立させる */}
+      <Pressable className="absolute inset-0" onPress={onTap} />
+    </View>
+  );
+});
 
 // ----------------------------------------
 // Player
 // ----------------------------------------
 
-function VideoPlayerContent({
-  item,
-  position,
-  total,
-  volume,
-  onVolumeChange,
-  onClose,
-  onSliderActiveChange,
-}: ContentProps) {
+export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
+  const total = items.length;
+  const currentIndex = clampItemIndex(index, total);
+  const currentItem = currentIndex >= 0 ? items[currentIndex] : null;
 
+  const { addDownload } = useDownloadQueue();
+
+  const listRef = useRef<FlatList<PlayableScrapedItem>>(null);
+
+  // 最新値を参照するための ref（イベントハンドラは描画をまたいで同じ関数を使う）
+  const currentIndexRef = useRef(currentIndex);
+  const totalRef = useRef(total);
+  const widthRef = useRef(width);
+  const onIndexChangeRef = useRef(onIndexChange);
+  currentIndexRef.current = currentIndex;
+  totalRef.current = total;
+  widthRef.current = width;
+  onIndexChangeRef.current = onIndexChange;
+
+  const [volume, setVolume] = useState(1);
   const [playing, setPlaying] = useState(true);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [isSliding, setIsSliding] = useState(false);
 
   const [downloading, setDownloading] = useState(false);
-  const [downloadProgress, setDownloadProgress] =
-    useState<DownloadProgress | null>(null);
+  const [downloadProgress] = useState<DownloadProgress | null>(null);
   const [sharing, setSharing] = useState(false);
 
-  const seekingRef = useRef(false);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [volumeOpen, setVolumeOpen] = useState(false);
 
+  const activePlayerRef = useRef<VideoPlayer | null>(null);
+  const seekingRef = useRef(false);
+  const seekValueRef = useRef(0);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastOffsetXRef = useRef(0);
   const controlsOpacity = useRef(new Animated.Value(1)).current;
 
-  const player = useVideoPlayer(
-    { uri: item.mediaUrl, headers: item.mediaHeaders },
-    (p) => {
-      p.volume = volume;
-      p.play();
-      p.timeUpdateEventInterval = 0.25;
-    },
-  );
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const controlsVisibleRef = useRef(controlsVisible);
+  controlsVisibleRef.current = controlsVisible;
+
+  // ----------------------------------------
+  // Open / close / orientation
+  // ----------------------------------------
+
+  // 開いている間にリストが変わって index がはみ出したら親のインデックスを合わせる
+  useEffect(() => {
+    if (total > 0 && currentIndex !== index) onIndexChange(currentIndex);
+  }, [total, currentIndex, index, onIndexChange]);
+
+  // Orientation
+  const previousOrientation =
+    useRef<ScreenOrientation.OrientationLock | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        const previous = await ScreenOrientation.getOrientationLockAsync();
+        if (!mounted) return;
+        previousOrientation.current = previous;
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.ALL);
+      } catch (error) {
+        console.warn("Orientation error:", error);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      if (previousOrientation.current !== null) {
+        ScreenOrientation.lockAsync(previousOrientation.current).catch(
+          console.warn,
+        );
+      }
+    };
+  }, []);
+
+  const handleClose = useCallback(async () => {
+    try {
+      await ScreenOrientation.lockAsync(
+        ScreenOrientation.OrientationLock.PORTRAIT_UP,
+      );
+    } catch (error) {
+      console.warn("Orientation reset error:", error);
+    }
+    onClose();
+  }, [onClose]);
+
+  // ----------------------------------------
+  // Controls visibility / timers
+  // ----------------------------------------
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  }, []);
+
+  const scheduleHide = useCallback(() => {
+    clearHideTimer();
+    if (!playingRef.current) return;
+    hideTimer.current = setTimeout(() => setControlsVisible(false), 3500);
+  }, [clearHideTimer]);
+
+  const showControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHide();
+  }, [scheduleHide]);
 
   // Fade controls
   useEffect(() => {
@@ -276,47 +468,6 @@ function VideoPlayerContent({
     }).start();
   }, [controlsVisible, controlsOpacity]);
 
-  // スワイプで切り替わるときに、ドラッグ中のスライダー状態を残さない
-  useEffect(() => {
-    return () => onSliderActiveChange(false);
-  }, [onSliderActiveChange]);
-
-  // Player events
-  useEffect(() => {
-    const playingSub = player.addListener("playingChange", (e) => {
-      setPlaying(e.isPlaying);
-    });
-
-    const timeSub = player.addListener("timeUpdate", (e) => {
-      if (!seekingRef.current) setCurrentTime(e.currentTime);
-      setDuration(player.duration || 0);
-    });
-
-    return () => {
-      playingSub.remove();
-      timeSub.remove();
-    };
-  }, [player]);
-
-  // Auto hide
-  const clearHideTimer = useCallback(() => {
-    if (hideTimer.current) {
-      clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    }
-  }, []);
-
-  const scheduleHide = useCallback(() => {
-    clearHideTimer();
-    if (!playing) return;
-    hideTimer.current = setTimeout(() => setControlsVisible(false), 3500);
-  }, [playing, clearHideTimer]);
-
-  const showControls = useCallback(() => {
-    setControlsVisible(true);
-    scheduleHide();
-  }, [scheduleHide]);
-
   useEffect(() => {
     if (playing) {
       scheduleHide();
@@ -326,189 +477,6 @@ function VideoPlayerContent({
     }
     return clearHideTimer;
   }, [playing, scheduleHide, clearHideTimer]);
-
-  // Playback controls
-  const togglePlayback = () => {
-    if (playing) {
-      player.pause();
-    } else {
-      // 終端にいる場合は最初に戻す(誤差があるので少し余裕を持たせる)
-      const isEnded =
-        player.duration > 0 && player.currentTime >= player.duration - 0.5;
-
-      if (isEnded) {
-        player.replay();
-        setCurrentTime(0); // シークバーをすぐ0に戻す
-      }
-      player.play();
-    }
-    showControls();
-  };
-
-  const seekBy = (seconds: number) => {
-    player.seekBy(seconds);
-    showControls();
-  };
-
-  const handleSeek = (value: number) => setCurrentTime(value);
-
-  const handleSeekStart = () => {
-    seekingRef.current = true;
-    clearHideTimer();
-    onSliderActiveChange(true);
-  };
-
-  const handleSeekComplete = () => {
-    player.currentTime = currentTime;
-    seekingRef.current = false;
-    onSliderActiveChange(false);
-    scheduleHide();
-  };
-
-  const handleVolumeChange = (value: number) => {
-    onVolumeChange(value);
-    player.volume = value;
-  };
-
-  // Download
-  const progressLabel = () => {
-    if (!downloadProgress) return "準備中";
-    switch (downloadProgress.stage) {
-      case "downloading":
-        return "ダウンロード中";
-      case "converting":
-        return "動画を変換中";
-      case "saving":
-        return "写真ライブラリに保存中";
-      case "completed":
-        return "完了";
-      default:
-        return "処理中";
-    }
-  };
-
-  const { addDownload } = useDownloadQueue();
-
-  const handleDownload = async () => {
-    if (!item.mediaUrl) return;
-
-    try {
-      const isHls = /\.m3u8(?:$|[?#])/i.test(item.mediaUrl);
-      if (!isHls) {
-        addDownload(item);
-        return;
-      }
-
-      const result = await getHlsQualities(item.mediaUrl, item.mediaHeaders);
-
-      if (result.length <= 1) {
-        addDownload(item, result[0]);
-        return;
-      }
-
-      Alert.alert(
-        "ダウンロード画質",
-        "保存する画質を選択してください。",
-        [
-          ...result.map((quality) => ({
-            text: [
-              quality.label,
-              quality.resolution,
-              quality.bandwidth
-                ? `${(quality.bandwidth / 1_000_000).toFixed(2)} Mbps`
-                : "",
-              quality.isDefault ? "（最高画質）" : "",
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            onPress: () => addDownload(item, quality),
-          })),
-          { text: "キャンセル", style: "cancel" as const },
-        ],
-        { cancelable: true },
-      );
-    } catch (error) {
-      console.error("[Download]", error);
-      Alert.alert(
-        "ダウンロード失敗",
-        error instanceof Error ? error.message : "動画情報を取得できませんでした。",
-      );
-    }
-  };
-
-  // 横画面 / 縦画面の手動切り替え
-  const toggleOrientation = async () => {
-    try {
-      if (isLandscape) {
-        await ScreenOrientation.lockAsync(
-          ScreenOrientation.OrientationLock.PORTRAIT_UP,
-        );
-      } else {
-        await ScreenOrientation.lockAsync(
-          ScreenOrientation.OrientationLock.LANDSCAPE,
-        );
-      }
-    } catch (error) {
-      console.warn("Orientation toggle error:", error);
-    }
-    showControls();
-  };
-
-  // ファイル直接共有
-  const handleShare = async () => {
-    if (!item.mediaUrl || sharing || downloading) return;
-
-    const isHls = /\.m3u8(?:$|[?#])/i.test(item.mediaUrl);
-    if (isHls) {
-      Alert.alert(
-        "共有できません",
-        "HLS形式の動画は、先にダウンロードして写真アプリから共有してください。",
-      );
-      return;
-    }
-
-    setSharing(true);
-    try {
-      if (!(await Sharing.isAvailableAsync())) {
-        Alert.alert("共有できません", "この端末では共有を利用できません。");
-        return;
-      }
-
-      const filename = getShareVideoFilename(item.mediaUrl, item.title);
-      const ext = getShareVideoExtension(item.mediaUrl, item.title);
-      const dest = new File(Paths.cache, filename);
-      if (dest.exists) dest.delete();
-
-      const file = await File.downloadFileAsync(item.mediaUrl, dest, {
-        headers: item.mediaHeaders,
-      });
-
-      await Sharing.shareAsync(file.uri, {
-        mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
-        UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
-      });
-    } catch (error) {
-      console.error("Share failed:", error);
-      Alert.alert(
-        "共有失敗",
-        error instanceof Error ? error.message : "ファイルを共有できませんでした。",
-      );
-    } finally {
-      setSharing(false);
-    }
-  };
-
-  // ----------------------------------------
-  // UI
-  // ----------------------------------------
-
-  const sidePadding = isLandscape ? Math.max(insets.left, 28) : 20;
-  const topOffset = isLandscape ? 12 : Math.max(insets.top, 12) + 8;
-  const bottomOffset = isLandscape ? 24 : Math.max(insets.bottom) + 8;
-  const volumeBarWidth = isLandscape ? 180 : 190; // ← 追加
-
-  const [volumeOpen, setVolumeOpen] = useState(false);
-  const volumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearVolumeTimer = useCallback(() => {
     if (volumeTimer.current) {
@@ -547,31 +515,455 @@ function VideoPlayerContent({
 
   useEffect(() => clearVolumeTimer, [clearVolumeTimer]);
 
+  useEffect(() => {
+    return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
+  // ----------------------------------------
+  // Active player events
+  // ----------------------------------------
+
+  const handlePlayerReady = useCallback((player: VideoPlayer) => {
+    activePlayerRef.current = player;
+  }, []);
+
+  const handlePlayerRelease = useCallback((player: VideoPlayer) => {
+    if (activePlayerRef.current === player) activePlayerRef.current = null;
+  }, []);
+
+  const handlePlayingChange = useCallback((next: boolean) => {
+    setPlaying(next);
+  }, []);
+
+  const handleTimeUpdate = useCallback(
+    (time: number, nextDuration: number) => {
+      if (!seekingRef.current) setCurrentTime(time);
+      setDuration(nextDuration);
+    },
+    [],
+  );
+
+  // 表示アイテムが切り替わったら、新しいアイテム向けに状態をリセットする
+  const previousIndexRef = useRef(currentIndex);
+  useEffect(() => {
+    if (previousIndexRef.current === currentIndex) return;
+    previousIndexRef.current = currentIndex;
+    seekingRef.current = false;
+    seekValueRef.current = 0;
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaying(true);
+    setControlsVisible(true);
+    setVolumeOpen(false);
+    setIsSliding(false);
+    setDownloading(false);
+    setSharing(false);
+    scheduleHide();
+  }, [currentIndex, scheduleHide]);
+
+  // ----------------------------------------
+  // Horizontal pager
+  // ----------------------------------------
+
+  const settleIndexFromOffset = useCallback((offsetX: number) => {
+    const next = getPageIndexForOffset(
+      offsetX,
+      widthRef.current,
+      totalRef.current,
+    );
+    if (next < 0 || next === currentIndexRef.current) return;
+    onIndexChangeRef.current(next);
+  }, []);
+
+  const clearSettleTimer = useCallback(() => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
+    },
+    [],
+  );
+
+  const handleMomentumScrollBegin = useCallback(() => {
+    clearSettleTimer();
+  }, [clearSettleTimer]);
+
+  const handleMomentumScrollEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      clearSettleTimer();
+      lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
+      settleIndexFromOffset(event.nativeEvent.contentOffset.x);
+    },
+    [clearSettleTimer, settleIndexFromOffset],
+  );
+
+  // onMomentumScrollEnd が来ない低速ドラッグに備えたフォールバック
+  const handleScrollEndDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      clearSettleTimer();
+      lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        settleIndexFromOffset(lastOffsetXRef.current);
+      }, 400);
+    },
+    [clearSettleTimer, settleIndexFromOffset],
+  );
+
+  const alignScrollToCurrent = useCallback(() => {
+    if (totalRef.current <= 0 || currentIndexRef.current < 0) return;
+    listRef.current?.scrollToIndex({
+      index: currentIndexRef.current,
+      animated: false,
+    });
+  }, []);
+
+  // 画面回転でページ幅が変わったときや、外から index が変わったときにスクロール位置を合わせ直す
+  useEffect(() => {
+    if (total <= 0 || currentIndex < 0) return;
+    const frame = requestAnimationFrame(() => {
+      alignScrollToCurrent();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [width, currentIndex, total, alignScrollToCurrent]);
+
+  const lastLayoutWidthRef = useRef(width);
+  const handleListLayout = useCallback(() => {
+    if (lastLayoutWidthRef.current === widthRef.current) return;
+    lastLayoutWidthRef.current = widthRef.current;
+    alignScrollToCurrent();
+  }, [alignScrollToCurrent]);
+
+  const keyExtractor = useCallback(
+    (item: PlayableScrapedItem, itemIndex: number) =>
+      `${itemIndex}:${item.id}:${item.mediaUrl}`,
+    [],
+  );
+
+  const getItemLayout = useCallback(
+    (
+      _data: ArrayLike<PlayableScrapedItem> | null | undefined,
+      itemIndex: number,
+    ) => ({
+      length: width,
+      offset: width * itemIndex,
+      index: itemIndex,
+    }),
+    [width],
+  );
+
+  // ----------------------------------------
+  // Tap background
+  // ----------------------------------------
+
+  const handleBackgroundTap = useCallback(() => {
+    if (controlsVisibleRef.current) {
+      if (playingRef.current) {
+        setControlsVisible(false);
+        clearHideTimer();
+      }
+    } else {
+      showControls();
+    }
+  }, [clearHideTimer, showControls]);
+
+  const renderItem = useCallback(
+    ({ item, index: pageIndex }: ListRenderItemInfo<PlayableScrapedItem>) => (
+      <VideoSlide
+        item={item}
+        width={width}
+        height={height}
+        isActive={pageIndex === currentIndex}
+        volume={volume}
+        onTap={handleBackgroundTap}
+        onPlayerReady={handlePlayerReady}
+        onPlayerRelease={handlePlayerRelease}
+        onPlayingChange={handlePlayingChange}
+        onTimeUpdate={handleTimeUpdate}
+      />
+    ),
+    [
+      width,
+      height,
+      currentIndex,
+      volume,
+      handleBackgroundTap,
+      handlePlayerReady,
+      handlePlayerRelease,
+      handlePlayingChange,
+      handleTimeUpdate,
+    ],
+  );
+
+  const extraData = useMemo(
+    () => ({ currentIndex, width, height, volume }),
+    [currentIndex, width, height, volume],
+  );
+
+  if (!currentItem) return null;
+
+  // ----------------------------------------
+  // Playback controls
+  // ----------------------------------------
+
+  const togglePlayback = () => {
+    const player = activePlayerRef.current;
+    if (!player) return;
+    if (playing) {
+      player.pause();
+    } else {
+      // 終端にいる場合は最初に戻す(誤差があるので少し余裕を持たせる)
+      const isEnded =
+        player.duration > 0 && player.currentTime >= player.duration - 0.5;
+
+      if (isEnded) {
+        player.replay();
+        setCurrentTime(0); // シークバーをすぐ0に戻す
+      }
+      player.play();
+    }
+    showControls();
+  };
+
+  const seekBy = (seconds: number) => {
+    activePlayerRef.current?.seekBy(seconds);
+    showControls();
+  };
+
+  const handleSeek = (value: number) => {
+    seekValueRef.current = value;
+    setCurrentTime(value);
+  };
+
+  const handleSeekStart = () => {
+    seekingRef.current = true;
+    clearHideTimer();
+    setIsSliding(true);
+  };
+
+  const handleSeekComplete = () => {
+    const player = activePlayerRef.current;
+    if (player) player.currentTime = seekValueRef.current;
+    seekingRef.current = false;
+    setCurrentTime(seekValueRef.current);
+    setIsSliding(false);
+    scheduleHide();
+  };
+
+  const handleVolumeChange = (value: number) => {
+    // アクティブなプレーヤーへは ActiveSlide 側の effect で反映する
+    setVolume(value);
+  };
+
+  const handleVolumeSlideStart = () => {
+    clearVolumeTimer();
+    clearHideTimer();
+    setIsSliding(true);
+  };
+
+  const handleVolumeSlideComplete = () => {
+    setIsSliding(false);
+    scheduleVolumeClose();
+  };
+
+  // ----------------------------------------
+  // Download / share
+  // ----------------------------------------
+
+  const progressLabel = () => {
+    if (!downloadProgress) return "準備中";
+    switch (downloadProgress.stage) {
+      case "downloading":
+        return "ダウンロード中";
+      case "converting":
+        return "動画を変換中";
+      case "saving":
+        return "写真ライブラリに保存中";
+      case "completed":
+        return "完了";
+      default:
+        return "処理中";
+    }
+  };
+
+  const handleDownload = async () => {
+    if (!currentItem.mediaUrl) return;
+
+    try {
+      const isHls = /\.m3u8(?:$|[?#])/i.test(currentItem.mediaUrl);
+      if (!isHls) {
+        addDownload(currentItem);
+        return;
+      }
+
+      const result = await getHlsQualities(
+        currentItem.mediaUrl,
+        currentItem.mediaHeaders,
+      );
+
+      if (result.length <= 1) {
+        addDownload(currentItem, result[0]);
+        return;
+      }
+
+      Alert.alert(
+        "ダウンロード画質",
+        "保存する画質を選択してください。",
+        [
+          ...result.map((quality) => ({
+            text: [
+              quality.label,
+              quality.resolution,
+              quality.bandwidth
+                ? `${(quality.bandwidth / 1_000_000).toFixed(2)} Mbps`
+                : "",
+              quality.isDefault ? "（最高画質）" : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            onPress: () => addDownload(currentItem, quality),
+          })),
+          { text: "キャンセル", style: "cancel" as const },
+        ],
+        { cancelable: true },
+      );
+    } catch (error) {
+      console.error("[Download]", error);
+      Alert.alert(
+        "ダウンロード失敗",
+        error instanceof Error ? error.message : "動画情報を取得できませんでした。",
+      );
+    }
+  };
+
+  // 横画面 / 縦画面の手動切り替え
+  const toggleOrientation = async () => {
+    try {
+      if (isLandscape) {
+        await ScreenOrientation.lockAsync(
+          ScreenOrientation.OrientationLock.PORTRAIT_UP,
+        );
+      } else {
+        await ScreenOrientation.lockAsync(
+          ScreenOrientation.OrientationLock.LANDSCAPE,
+        );
+      }
+    } catch (error) {
+      console.warn("Orientation toggle error:", error);
+    }
+    showControls();
+  };
+
+  // ファイル直接共有
+  const handleShare = async () => {
+    if (!currentItem.mediaUrl || sharing || downloading) return;
+
+    const isHls = /\.m3u8(?:$|[?#])/i.test(currentItem.mediaUrl);
+    if (isHls) {
+      Alert.alert(
+        "共有できません",
+        "HLS形式の動画は、先にダウンロードして写真アプリから共有してください。",
+      );
+      return;
+    }
+
+    setSharing(true);
+    try {
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert("共有できません", "この端末では共有を利用できません。");
+        return;
+      }
+
+      const filename = getShareVideoFilename(
+        currentItem.mediaUrl,
+        currentItem.title,
+      );
+      const ext = getShareVideoExtension(currentItem.mediaUrl, currentItem.title);
+      const dest = new File(Paths.cache, filename);
+      if (dest.exists) dest.delete();
+
+      const file = await File.downloadFileAsync(currentItem.mediaUrl, dest, {
+        headers: currentItem.mediaHeaders,
+      });
+
+      await Sharing.shareAsync(file.uri, {
+        mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
+        UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
+      });
+    } catch (error) {
+      console.error("Share failed:", error);
+      Alert.alert(
+        "共有失敗",
+        error instanceof Error ? error.message : "ファイルを共有できませんでした。",
+      );
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  // ----------------------------------------
+  // UI
+  // ----------------------------------------
+
+  const sidePadding = isLandscape ? Math.max(insets.left, 28) : 20;
+  const topOffset = isLandscape ? 12 : Math.max(insets.top, 12) + 8;
+  const bottomOffset = isLandscape ? 24 : Math.max(insets.bottom) + 8;
+  const volumeBarWidth = isLandscape ? 180 : 190;
+
   return (
-    <View className="flex-1 justify-center bg-black">
-        <VideoView
-          player={player}
-          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          contentFit="contain"
-          nativeControls={false}
+    <Modal
+      visible
+      animationType="fade"
+      presentationStyle="fullScreen"
+      supportedOrientations={[
+        "portrait",
+        "landscape",
+        "landscape-left",
+        "landscape-right",
+      ]}
+      onRequestClose={handleClose}
+    >
+      <StatusBar hidden />
+
+      <View className="flex-1 bg-black">
+        {/* 動画ページ（横スライドするレイヤー）。
+            コントロール類はこの外側に固定で重ね、横移動の transform も key 再マウントも受けないようにする */}
+        <FlatList<PlayableScrapedItem>
+          ref={listRef}
+          data={items}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          extraData={extraData}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+          scrollEnabled={total > 1 && !isSliding}
+          getItemLayout={getItemLayout}
+          windowSize={3}
+          initialNumToRender={1}
+          maxToRenderPerBatch={2}
+          initialScrollIndex={currentIndex > 0 ? currentIndex : undefined}
+          scrollEventThrottle={16}
+          onScroll={handleScroll}
+          onMomentumScrollBegin={handleMomentumScrollBegin}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
+          onScrollEndDrag={handleScrollEndDrag}
+          onLayout={handleListLayout}
+          contentInsetAdjustmentBehavior="never"
+          style={{ flex: 1 }}
         />
 
-        {/* Tap background */}
-        <Pressable
-          className="absolute inset-0"
-          onPress={() => {
-            if (controlsVisible) {
-              if (playing) {
-                setControlsVisible(false);
-                clearHideTimer();
-              }
-            } else {
-              showControls();
-            }
-          }}
-        />
-
-        {/* Controls */}
+        {/* Controls（動画のスライドに追従させない固定オーバーレイ） */}
         <Animated.View
           className="absolute inset-0"
           style={{ opacity: controlsOpacity }}
@@ -592,7 +984,7 @@ function VideoPlayerContent({
                 className="h-12 w-12 rounded-3xl"
               >
                 <Pressable
-                  onPress={onClose}
+                  onPress={handleClose}
                   className="flex-1 flex-row items-center justify-center"
                 >
                   <View className="h-4.5 w-4.5 items-center justify-center">
@@ -635,11 +1027,9 @@ function VideoPlayerContent({
                 </View>
               </GlassView>
             </View>
-          )
-          }
+          )}
 
-
-          {/* Top right: volume pill */}
+          {/* Top right: orientation */}
           <GlassView
             glassEffectStyle="regular"
             colorScheme="dark"
@@ -649,7 +1039,7 @@ function VideoPlayerContent({
               top: topOffset,
               right: sidePadding + (volumeOpen ? (isLandscape ? 180 : 190) : 48) + 12,
             }}
-            >
+          >
             <Pressable
               onPress={toggleOrientation}
               className="flex-1 items-center justify-center"
@@ -665,6 +1055,7 @@ function VideoPlayerContent({
             </Pressable>
           </GlassView>
 
+          {/* Top right: volume */}
           <GlassView
             glassEffectStyle="regular"
             colorScheme="dark"
@@ -683,15 +1074,8 @@ function VideoPlayerContent({
                 <PlayerSlider
                   value={volume}
                   onValueChange={handleVolumeChange}
-                  onSlidingStart={() => {
-                    clearVolumeTimer();
-                    clearHideTimer();
-                    onSliderActiveChange(true);
-                  }}
-                  onSlidingComplete={() => {
-                    onSliderActiveChange(false);
-                    scheduleVolumeClose();
-                  }}
+                  onSlidingStart={handleVolumeSlideStart}
+                  onSlidingComplete={handleVolumeSlideComplete}
                   height={10}
                 />
               </View>
@@ -768,7 +1152,7 @@ function VideoPlayerContent({
           >
             {total > 1 && (
               <Text className="mb-1 text-[12px] font-medium text-white/55 tabular-nums">
-                {position + 1} / {total}
+                {currentIndex + 1} / {total}
               </Text>
             )}
 
@@ -776,7 +1160,7 @@ function VideoPlayerContent({
               numberOfLines={2}
               className="mb-2.5 text-[26px] font-bold text-white"
             >
-              {item.title}
+              {currentItem.title}
             </Text>
 
             <View className="flex-row items-center">
@@ -818,179 +1202,7 @@ function VideoPlayerContent({
             {/* ダウンロード進捗バーもグローバルキューで管理するようになったため削除 */}
           </GlassView>
         )}
-    </View>
-  );
-}
-
-export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props) {
-  const { width } = useWindowDimensions();
-  const total = items.length;
-  const currentIndex = clampItemIndex(index, total);
-  const item = currentIndex >= 0 ? items[currentIndex] : null;
-
-  const [volume, setVolume] = useState(1);
-  const sliderActiveRef = useRef(false);
-  const handleSliderActiveChange = useCallback((active: boolean) => {
-    sliderActiveRef.current = active;
-  }, []);
-
-  // 開いている間にリストが変わって index がはみ出したら親のインデックスを合わせる
-  useEffect(() => {
-    if (total > 0 && currentIndex !== index) onIndexChange(currentIndex);
-  }, [total, currentIndex, index, onIndexChange]);
-
-  // Orientation
-  const previousOrientation =
-    useRef<ScreenOrientation.OrientationLock | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-
-    (async () => {
-      try {
-        const previous = await ScreenOrientation.getOrientationLockAsync();
-        if (!mounted) return;
-        previousOrientation.current = previous;
-        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.ALL);
-      } catch (error) {
-        console.warn("Orientation error:", error);
-      }
-    })();
-
-    return () => {
-      mounted = false;
-      if (previousOrientation.current !== null) {
-        ScreenOrientation.lockAsync(previousOrientation.current).catch(
-          console.warn,
-        );
-      }
-    };
-  }, []);
-
-  const handleClose = useCallback(async () => {
-    try {
-      await ScreenOrientation.lockAsync(
-        ScreenOrientation.OrientationLock.PORTRAIT_UP,
-      );
-    } catch (error) {
-      console.warn("Orientation reset error:", error);
-    }
-    onClose();
-  }, [onClose]);
-
-  // Swipe between files
-  const currentIndexRef = useRef(currentIndex);
-  const totalRef = useRef(total);
-  const viewportWidthRef = useRef(width);
-  const onIndexChangeRef = useRef(onIndexChange);
-  useEffect(() => {
-    currentIndexRef.current = currentIndex;
-    totalRef.current = total;
-    viewportWidthRef.current = width;
-    onIndexChangeRef.current = onIndexChange;
-  }, [currentIndex, total, width, onIndexChange]);
-
-  const dragX = useRef(new Animated.Value(0)).current;
-  // PanResponder は responder 取得時に dx をリセットするので、取得前の移動量を足す
-  const claimDxRef = useRef(0);
-  const claimDyRef = useRef(0);
-
-  const resetDrag = useCallback(() => {
-    Animated.timing(dragX, {
-      toValue: 0,
-      duration: 160,
-      useNativeDriver: false,
-    }).start();
-  }, [dragX]);
-
-  const swipePanResponder = useRef(
-    PanResponder.create({
-      // タップ（背景の再生/停止・各ボタン）やスライダー操作は奪わない。
-      // 横方向にはっきり動いたときだけ responder を引き継ぐ。
-      onMoveShouldSetPanResponder: (_event, gesture) => {
-        if (sliderActiveRef.current) return false;
-        if (totalRef.current <= 1) return false;
-        if (
-          getSwipeDirection(gesture.dx, gesture.dy, SWIPE_START_DISTANCE) ===
-          null
-        ) {
-          return false;
-        }
-        claimDxRef.current = gesture.dx;
-        claimDyRef.current = gesture.dy;
-        return true;
-      },
-      onPanResponderGrant: () => {
-        dragX.stopAnimation();
-      },
-      onPanResponderMove: (_event, gesture) => {
-        const dx = claimDxRef.current + gesture.dx;
-        const dy = claimDyRef.current + gesture.dy;
-        dragX.setValue(
-          getSwipeFeedbackOffset(
-            dx,
-            dy,
-            currentIndexRef.current,
-            totalRef.current,
-            viewportWidthRef.current,
-          ),
-        );
-      },
-      onPanResponderRelease: (_event, gesture) => {
-        const dx = claimDxRef.current + gesture.dx;
-        const dy = claimDyRef.current + gesture.dy;
-        claimDxRef.current = 0;
-        claimDyRef.current = 0;
-        const current = currentIndexRef.current;
-        const next = resolveSwipeIndex(current, dx, dy, totalRef.current);
-        if (next >= 0 && next !== current) {
-          dragX.setValue(0);
-          onIndexChangeRef.current(next);
-        } else {
-          resetDrag();
-        }
-      },
-      onPanResponderTerminate: () => {
-        claimDxRef.current = 0;
-        claimDyRef.current = 0;
-        resetDrag();
-      },
-    }),
-  ).current;
-
-  if (!item) return null;
-
-  return (
-    <Modal
-      visible
-      animationType="fade"
-      presentationStyle="fullScreen"
-      supportedOrientations={[
-        "portrait",
-        "landscape",
-        "landscape-left",
-        "landscape-right",
-      ]}
-      onRequestClose={handleClose}
-    >
-      <StatusBar hidden />
-
-      <Animated.View
-        className="flex-1 justify-center bg-black"
-        style={{ transform: [{ translateX: dragX }] }}
-        {...swipePanResponder.panHandlers}
-      >
-        <VideoPlayerContent
-          key={`${currentIndex}:${item.id}:${item.mediaUrl}`}
-          item={item}
-          position={currentIndex}
-          total={total}
-          volume={volume}
-          onVolumeChange={setVolume}
-          onClose={handleClose}
-          onSliderActiveChange={handleSliderActiveChange}
-        />
-      </Animated.View>
+      </View>
     </Modal>
   );
 }
