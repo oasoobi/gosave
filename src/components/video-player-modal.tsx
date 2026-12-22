@@ -7,7 +7,6 @@ import {
   Animated,
   Modal,
   PanResponder,
-  Platform,
   Pressable,
   StatusBar,
   Text,
@@ -57,7 +56,6 @@ function GlassButton({
 
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
-import { VolumeManager } from "react-native-volume-manager";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ScrapedItem } from "@/engine/types";
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
@@ -231,7 +229,6 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousOrientation =
     useRef<ScreenOrientation.OrientationLock | null>(null);
-  const endedRef = useRef(false);
 
   const controlsOpacity = useRef(new Animated.Value(1)).current;
 
@@ -294,11 +291,6 @@ export function VideoPlayerModal({ item, onClose }: Props) {
       setPlaying(e.isPlaying);
     });
 
-    const endedSub = player.addListener("playToEnd", () => {
-      endedRef.current = true;
-      setPlaying(false);
-    });
-
     const timeSub = player.addListener("timeUpdate", (e) => {
       if (!seekingRef.current) setCurrentTime(e.currentTime);
       setDuration(player.duration || 0);
@@ -306,28 +298,9 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
     return () => {
       playingSub.remove();
-      endedSub.remove();
       timeSub.remove();
     };
   }, [player]);
-
-  useEffect(() => {
-    if (Platform.OS !== "ios") return;
-
-    let receivedVolumeChange = false;
-    const volumeSub = VolumeManager.addVolumeListener(({ volume: value }) => {
-      receivedVolumeChange = true;
-      setVolume(value);
-    });
-
-    VolumeManager.getVolume()
-      .then(({ volume: value }) => {
-        if (!receivedVolumeChange) setVolume(value);
-      })
-      .catch((error) => console.warn("Volume error:", error));
-
-    return () => volumeSub.remove();
-  }, []);
 
   // Auto hide
   const clearHideTimer = useCallback(() => {
@@ -361,19 +334,11 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   // Playback controls
   const togglePlayback = () => {
     if (playing) player.pause();
-    else {
-      if (endedRef.current) {
-        player.seekBy(-player.currentTime);
-        setCurrentTime(0);
-        endedRef.current = false;
-      }
-      player.play();
-    }
+    else player.play();
     showControls();
   };
 
   const seekBy = (seconds: number) => {
-    endedRef.current = false;
     player.seekBy(seconds);
     showControls();
   };
@@ -381,7 +346,6 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const handleSeek = (value: number) => setCurrentTime(value);
 
   const handleSeekStart = () => {
-    endedRef.current = false;
     seekingRef.current = true;
     clearHideTimer();
   };
@@ -394,13 +358,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
 
   const handleVolumeChange = (value: number) => {
     setVolume(value);
-    if (Platform.OS === "ios") {
-      VolumeManager.setVolume(value, { showUI: false }).catch((error) =>
-        console.warn("Volume error:", error),
-      );
-    } else {
-      player.volume = value;
-    }
+    player.volume = value;
   };
 
   // Download
@@ -762,53 +720,49 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           <View
             pointerEvents="box-none"
             className="absolute inset-0 flex-row items-center justify-center"
+            style={{ gap: isLandscape ? 120 : 44 }}
           >
-            <View
-              className="flex-row items-center justify-between"
-              style={{ width: isLandscape ? 456 : 304 }}
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme="dark"
+              isInteractive
+              className="h-16 w-16 rounded-4xl"
             >
-              <GlassView
-                glassEffectStyle="regular"
-                colorScheme="dark"
-                isInteractive
-                className="h-16 w-16 rounded-4xl"
+              <Pressable
+                onPress={() => seekBy(-10)}
+                className="flex-1 items-center justify-center"
               >
-                <Pressable
-                  onPress={() => seekBy(-10)}
-                  className="flex-1 items-center justify-center"
-                >
-                  <Icon name="gobackward.10" size={30} />
-                </Pressable>
-              </GlassView>
+                <Icon name="gobackward.10" size={30} />
+              </Pressable>
+            </GlassView>
 
-              <GlassView
-                glassEffectStyle="regular"
-                colorScheme="dark"
-                isInteractive
-                className="h-22 w-22 rounded-[44px]"
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme="dark"
+              isInteractive
+              className="h-22 w-22 rounded-[44px]"
+            >
+              <Pressable
+                onPress={togglePlayback}
+                className="flex-1 items-center justify-center"
               >
-                <Pressable
-                  onPress={togglePlayback}
-                  className="flex-1 items-center justify-center"
-                >
-                  <Icon name={playing ? "pause.fill" : "play.fill"} size={40} />
-                </Pressable>
-              </GlassView>
+                <Icon name={playing ? "pause.fill" : "play.fill"} size={40} />
+              </Pressable>
+            </GlassView>
 
-              <GlassView
-                glassEffectStyle="regular"
-                colorScheme="dark"
-                isInteractive
-                className="h-16 w-16 rounded-4xl"
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme="dark"
+              isInteractive
+              className="h-16 w-16 rounded-4xl"
+            >
+              <Pressable
+                onPress={() => seekBy(10)}
+                className="flex-1 items-center justify-center"
               >
-                <Pressable
-                  onPress={() => seekBy(10)}
-                  className="flex-1 items-center justify-center"
-                >
-                  <Icon name="goforward.10" size={30} />
-                </Pressable>
-              </GlassView>
-            </View>
+                <Icon name="goforward.10" size={30} />
+              </Pressable>
+            </GlassView>
           </View>
 
           {/* Bottom: title + seek row */}
