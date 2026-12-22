@@ -57,7 +57,6 @@ function GlassButton({
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ScrapedItem } from "@/engine/types";
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
 import {
   downloadMedia,
@@ -70,10 +69,30 @@ import {
   getShareVideoExtension,
   getShareVideoFilename,
 } from "@/lib/share-filename";
+import {
+  clampItemIndex,
+  getSwipeDirection,
+  getSwipeFeedbackOffset,
+  resolveSwipeIndex,
+  SWIPE_START_DISTANCE,
+  type PlayableScrapedItem,
+} from "@/lib/swipe-navigation";
 
 type Props = {
-  item: ScrapedItem;
+  items: PlayableScrapedItem[];
+  index: number;
+  onIndexChange: (index: number) => void;
   onClose: () => void;
+};
+
+type ContentProps = {
+  item: PlayableScrapedItem;
+  position: number;
+  total: number;
+  volume: number;
+  onVolumeChange: (value: number) => void;
+  onClose: () => void;
+  onSliderActiveChange: (active: boolean) => void;
 };
 
 const formatTime = (seconds: number) => {
@@ -211,7 +230,15 @@ function PlayerSlider({
 // Player
 // ----------------------------------------
 
-export function VideoPlayerModal({ item, onClose }: Props) {
+function VideoPlayerContent({
+  item,
+  position,
+  total,
+  volume,
+  onVolumeChange,
+  onClose,
+  onSliderActiveChange,
+}: ContentProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
@@ -220,25 +247,21 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const [controlsVisible, setControlsVisible] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(1);
 
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgress | null>(null);
   const [sharing, setSharing] = useState(false);
-  const [orientationLocked, setOrientationLocked] = useState(false);
-
 
   const seekingRef = useRef(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previousOrientation =
-    useRef<ScreenOrientation.OrientationLock | null>(null);
 
   const controlsOpacity = useRef(new Animated.Value(1)).current;
 
   const player = useVideoPlayer(
-    { uri: item.mediaUrl!, headers: item.mediaHeaders },
+    { uri: item.mediaUrl, headers: item.mediaHeaders },
     (p) => {
+      p.volume = volume;
       p.play();
       p.timeUpdateEventInterval = 0.25;
     },
@@ -253,41 +276,10 @@ export function VideoPlayerModal({ item, onClose }: Props) {
     }).start();
   }, [controlsVisible, controlsOpacity]);
 
-  // Orientation
+  // スワイプで切り替わるときに、ドラッグ中のスライダー状態を残さない
   useEffect(() => {
-    let mounted = true;
-
-    (async () => {
-      try {
-        const previous = await ScreenOrientation.getOrientationLockAsync();
-        if (!mounted) return;
-        previousOrientation.current = previous;
-        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.ALL);
-      } catch (error) {
-        console.warn("Orientation error:", error);
-      }
-    })();
-
-    return () => {
-      mounted = false;
-      if (previousOrientation.current !== null) {
-        ScreenOrientation.lockAsync(previousOrientation.current).catch(
-          console.warn,
-        );
-      }
-    };
-  }, []);
-
-  const handleClose = useCallback(async () => {
-    try {
-      await ScreenOrientation.lockAsync(
-        ScreenOrientation.OrientationLock.PORTRAIT_UP,
-      );
-    } catch (error) {
-      console.warn("Orientation reset error:", error);
-    }
-    onClose();
-  }, [onClose]);
+    return () => onSliderActiveChange(false);
+  }, [onSliderActiveChange]);
 
   // Player events
   useEffect(() => {
@@ -363,16 +355,18 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   const handleSeekStart = () => {
     seekingRef.current = true;
     clearHideTimer();
+    onSliderActiveChange(true);
   };
 
   const handleSeekComplete = () => {
     player.currentTime = currentTime;
     seekingRef.current = false;
+    onSliderActiveChange(false);
     scheduleHide();
   };
 
   const handleVolumeChange = (value: number) => {
-    setVolume(value);
+    onVolumeChange(value);
     player.volume = value;
   };
 
@@ -454,7 +448,6 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           ScreenOrientation.OrientationLock.LANDSCAPE,
         );
       }
-      setOrientationLocked(true);
     } catch (error) {
       console.warn("Orientation toggle error:", error);
     }
@@ -555,21 +548,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
   useEffect(() => clearVolumeTimer, [clearVolumeTimer]);
 
   return (
-    <Modal
-      visible
-      animationType="fade"
-      presentationStyle="fullScreen"
-      supportedOrientations={[
-          "portrait",
-          "landscape",
-          "landscape-left",
-          "landscape-right",
-        ]}
-      onRequestClose={handleClose}
-    >
-      <StatusBar hidden />
-
-      <View className="flex-1 justify-center bg-black">
+    <View className="flex-1 justify-center bg-black">
         <VideoView
           player={player}
           style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
@@ -613,7 +592,7 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                 className="h-12 w-12 rounded-3xl"
               >
                 <Pressable
-                  onPress={handleClose}
+                  onPress={onClose}
                   className="flex-1 flex-row items-center justify-center"
                 >
                   <View className="h-4.5 w-4.5 items-center justify-center">
@@ -707,8 +686,12 @@ export function VideoPlayerModal({ item, onClose }: Props) {
                   onSlidingStart={() => {
                     clearVolumeTimer();
                     clearHideTimer();
+                    onSliderActiveChange(true);
                   }}
-                  onSlidingComplete={scheduleVolumeClose}
+                  onSlidingComplete={() => {
+                    onSliderActiveChange(false);
+                    scheduleVolumeClose();
+                  }}
                   height={10}
                 />
               </View>
@@ -783,6 +766,12 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             className="absolute"
             style={{ left: sidePadding, right: sidePadding, bottom: bottomOffset }}
           >
+            {total > 1 && (
+              <Text className="mb-1 text-[12px] font-medium text-white/55 tabular-nums">
+                {position + 1} / {total}
+              </Text>
+            )}
+
             <Text
               numberOfLines={2}
               className="mb-2.5 text-[26px] font-bold text-white"
@@ -829,7 +818,179 @@ export function VideoPlayerModal({ item, onClose }: Props) {
             {/* ダウンロード進捗バーもグローバルキューで管理するようになったため削除 */}
           </GlassView>
         )}
-      </View>
+    </View>
+  );
+}
+
+export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props) {
+  const { width } = useWindowDimensions();
+  const total = items.length;
+  const currentIndex = clampItemIndex(index, total);
+  const item = currentIndex >= 0 ? items[currentIndex] : null;
+
+  const [volume, setVolume] = useState(1);
+  const sliderActiveRef = useRef(false);
+  const handleSliderActiveChange = useCallback((active: boolean) => {
+    sliderActiveRef.current = active;
+  }, []);
+
+  // 開いている間にリストが変わって index がはみ出したら親のインデックスを合わせる
+  useEffect(() => {
+    if (total > 0 && currentIndex !== index) onIndexChange(currentIndex);
+  }, [total, currentIndex, index, onIndexChange]);
+
+  // Orientation
+  const previousOrientation =
+    useRef<ScreenOrientation.OrientationLock | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        const previous = await ScreenOrientation.getOrientationLockAsync();
+        if (!mounted) return;
+        previousOrientation.current = previous;
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.ALL);
+      } catch (error) {
+        console.warn("Orientation error:", error);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      if (previousOrientation.current !== null) {
+        ScreenOrientation.lockAsync(previousOrientation.current).catch(
+          console.warn,
+        );
+      }
+    };
+  }, []);
+
+  const handleClose = useCallback(async () => {
+    try {
+      await ScreenOrientation.lockAsync(
+        ScreenOrientation.OrientationLock.PORTRAIT_UP,
+      );
+    } catch (error) {
+      console.warn("Orientation reset error:", error);
+    }
+    onClose();
+  }, [onClose]);
+
+  // Swipe between files
+  const currentIndexRef = useRef(currentIndex);
+  const totalRef = useRef(total);
+  const viewportWidthRef = useRef(width);
+  const onIndexChangeRef = useRef(onIndexChange);
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+    totalRef.current = total;
+    viewportWidthRef.current = width;
+    onIndexChangeRef.current = onIndexChange;
+  }, [currentIndex, total, width, onIndexChange]);
+
+  const dragX = useRef(new Animated.Value(0)).current;
+  // PanResponder は responder 取得時に dx をリセットするので、取得前の移動量を足す
+  const claimDxRef = useRef(0);
+  const claimDyRef = useRef(0);
+
+  const resetDrag = useCallback(() => {
+    Animated.timing(dragX, {
+      toValue: 0,
+      duration: 160,
+      useNativeDriver: false,
+    }).start();
+  }, [dragX]);
+
+  const swipePanResponder = useRef(
+    PanResponder.create({
+      // タップ（背景の再生/停止・各ボタン）やスライダー操作は奪わない。
+      // 横方向にはっきり動いたときだけ responder を引き継ぐ。
+      onMoveShouldSetPanResponder: (_event, gesture) => {
+        if (sliderActiveRef.current) return false;
+        if (totalRef.current <= 1) return false;
+        if (
+          getSwipeDirection(gesture.dx, gesture.dy, SWIPE_START_DISTANCE) ===
+          null
+        ) {
+          return false;
+        }
+        claimDxRef.current = gesture.dx;
+        claimDyRef.current = gesture.dy;
+        return true;
+      },
+      onPanResponderGrant: () => {
+        dragX.stopAnimation();
+      },
+      onPanResponderMove: (_event, gesture) => {
+        const dx = claimDxRef.current + gesture.dx;
+        const dy = claimDyRef.current + gesture.dy;
+        dragX.setValue(
+          getSwipeFeedbackOffset(
+            dx,
+            dy,
+            currentIndexRef.current,
+            totalRef.current,
+            viewportWidthRef.current,
+          ),
+        );
+      },
+      onPanResponderRelease: (_event, gesture) => {
+        const dx = claimDxRef.current + gesture.dx;
+        const dy = claimDyRef.current + gesture.dy;
+        claimDxRef.current = 0;
+        claimDyRef.current = 0;
+        const current = currentIndexRef.current;
+        const next = resolveSwipeIndex(current, dx, dy, totalRef.current);
+        if (next >= 0 && next !== current) {
+          dragX.setValue(0);
+          onIndexChangeRef.current(next);
+        } else {
+          resetDrag();
+        }
+      },
+      onPanResponderTerminate: () => {
+        claimDxRef.current = 0;
+        claimDyRef.current = 0;
+        resetDrag();
+      },
+    }),
+  ).current;
+
+  if (!item) return null;
+
+  return (
+    <Modal
+      visible
+      animationType="fade"
+      presentationStyle="fullScreen"
+      supportedOrientations={[
+        "portrait",
+        "landscape",
+        "landscape-left",
+        "landscape-right",
+      ]}
+      onRequestClose={handleClose}
+    >
+      <StatusBar hidden />
+
+      <Animated.View
+        className="flex-1 justify-center bg-black"
+        style={{ transform: [{ translateX: dragX }] }}
+        {...swipePanResponder.panHandlers}
+      >
+        <VideoPlayerContent
+          key={`${currentIndex}:${item.id}:${item.mediaUrl}`}
+          item={item}
+          position={currentIndex}
+          total={total}
+          volume={volume}
+          onVolumeChange={setVolume}
+          onClose={handleClose}
+          onSliderActiveChange={handleSliderActiveChange}
+        />
+      </Animated.View>
     </Modal>
   );
 }
