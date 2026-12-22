@@ -38,6 +38,10 @@ import {
 import { useState } from 'react';
 import { PlatformColor } from 'react-native';
 
+import Constants from 'expo-constants';
+
+const { version, extra } = Constants.expoConfig ?? {};
+
 const options = ['アプリ内ライブラリ', '写真アプリ', 'クラウドストレージ'];
 
 export function SettingsButton() {
@@ -106,8 +110,8 @@ export function SettingsButton() {
             {/* ここ：NavigationStack の直接の子として配置 */}
             <NavigationDestination value="about-the-app">
               <Form modifiers={[navigationTitle("このアプリについて")]}>
-                <Section title='外部リンク' footer={<Text>アプリバージョン 0.1.0 main/bde0139</Text>}>
-                  <Link destination="https://github.com/oasoobi/gofilesave"　modifiers={[foregroundStyle(PlatformColor("label"))]}>
+                <Section title='外部リンク' footer={<Text>アプリバージョン {version} {extra?.branch}/{extra?.commit}</Text>}>
+                  <Link destination="https://github.com/oasoobi/gosave"　modifiers={[foregroundStyle(PlatformColor("label"))]}>
                     <HStack spacing={8}>
                       <Label title="Githubリポジトリ"/>
                       <Spacer/>

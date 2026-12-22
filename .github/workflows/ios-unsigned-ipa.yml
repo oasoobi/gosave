@@ -8,11 +8,18 @@ on:
       - master
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: macos-latest
+    env:
+      GIT_BRANCH: ${{ github.ref_name }}
+      GIT_COMMIT: ${{ github.sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -29,8 +36,8 @@ jobs:
       - name: Build unsigned app
         run: |
           xcodebuild \
-            -workspace ios/gofilesave.xcworkspace \
-            -scheme gofilesave \
+            -workspace ios/gosave.xcworkspace \
+            -scheme gosave \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
@@ -40,16 +47,36 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="ios/build/Build/Products/Release-iphoneos/gofilesave.app"
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/gosave.app"
           test -d "$APP_PATH"
           mkdir -p package/Payload
           cp -R "$APP_PATH" package/Payload/
-          (cd package && /usr/bin/zip -qr ../gofilesave-unsigned.ipa Payload)
-          /usr/bin/unzip -tq gofilesave-unsigned.ipa
+          (cd package && /usr/bin/zip -qr ../gosave-unsigned.ipa Payload)
+          /usr/bin/unzip -tq gosave-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: gofilesave-unsigned-ipa
-          path: gofilesave-unsigned.ipa
+          name: gosave-unsigned-ipa
+          path: gosave-unsigned.ipa
           if-no-files-found: error
+
+      - name: Publish nightly release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATE=$(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')
+          TITLE="Nightly ${DATE} (${GITHUB_SHA::7})"
+          NOTES="${DATE} JST / ${GITHUB_REF_NAME}/${GITHUB_SHA::7} の自動ビルド(未署名)"
+
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly gofilesave-unsigned.ipa --clobber
+            gh release edit nightly --title "$TITLE" --notes "$NOTES" --prerelease
+          else
+            gh release create nightly gofilesave-unsigned.ipa \
+              --title "$TITLE" --notes "$NOTES" --prerelease
+          fi
