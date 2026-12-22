@@ -14,9 +14,6 @@ import {
   Section,
   Spacer,
   Text,
-  Toggle,
-  Toolbar,
-  ToolbarItem,
   VStack,
 } from '@expo/ui/swift-ui';
 import {
@@ -39,8 +36,6 @@ import { useState } from 'react';
 import { PlatformColor } from 'react-native';
 
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
-import { MenuPicker } from '@expo/ui/swift-ui';
-import { tag } from '@expo/ui/swift-ui/modifiers';
 import Constants from 'expo-constants';
 
 const { version, extra } = Constants.expoConfig ?? {};
@@ -50,8 +45,7 @@ const options = ['アプリ内ライブラリ', '写真アプリ', 'クラウド
 export function SettingsButton() {
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
-  const [notifications, setNotifications] = useState(true);
-  const [sound, setSound] = useState(true);
+  const { maxConcurrentDownloads, setMaxConcurrentDownloads } = useDownloadQueue();
 
   const open = () => {
     setDetent('medium');
@@ -99,6 +93,20 @@ export function SettingsButton() {
                     {options.map((option) => (
                       <Text key={option} modifiers={[tag(option)]}>
                         {option}
+                      </Text>
+                    ))}
+                  </Picker>
+                </Section>
+                <Section title="同時ダウンロード数">
+                  <Picker
+                    label="同時ダウンロード数"
+                    selection={String(maxConcurrentDownloads)}
+                    onSelectionChange={value => setMaxConcurrentDownloads(Number(value))}
+                    modifiers={[pickerStyle('menu')]}
+                  >
+                    {[1, 2, 3, 4, 5].map(count => (
+                      <Text key={count} modifiers={[tag(String(count))]}>
+                        {count} 件
                       </Text>
                     ))}
                   </Picker>
