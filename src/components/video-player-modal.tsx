@@ -29,6 +29,7 @@ import { GlassView } from "./glass-view";
 import { Icon } from "./icon";
 
 import { VideoView, useVideoPlayer, type VideoPlayer } from "expo-video";
+import { VolumeManager } from "react-native-volume-manager";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useDownloadQueue } from "@/contexts/DownloadQueueContext";
@@ -42,6 +43,7 @@ import {
   getPageIndexForOffset,
   type PlayableScrapedItem,
 } from "@/lib/swipe-navigation";
+import { clampVolume } from "@/lib/system-volume";
 
 type Props = {
   items: PlayableScrapedItem[];
@@ -215,7 +217,6 @@ type ActiveSlideProps = {
   item: PlayableScrapedItem;
   width: number;
   height: number;
-  volume: number;
   onPlayerReady: (player: VideoPlayer) => void;
   onPlayerRelease: (player: VideoPlayer) => void;
   onPlayingChange: (player: VideoPlayer, playing: boolean) => void;
@@ -227,7 +228,6 @@ function ActiveSlide({
   item,
   width,
   height,
-  volume,
   onPlayerReady,
   onPlayerRelease,
   onPlayingChange,
@@ -250,13 +250,12 @@ function ActiveSlide({
     onPlayToEnd,
   };
 
-  // setup はプレーヤー生成時に一度だけ走るので、その時点の音量を ref で渡す
-  const initialVolumeRef = useRef(volume);
-
   const player = useVideoPlayer(
     { uri: item.mediaUrl, headers: item.mediaHeaders },
     (p) => {
-      p.volume = initialVolumeRef.current;
+      // 音量は iOS のシステム音量（VolumeManager）で制御するため、
+      // プレーヤー側は最大のままでシステム音量と二重に掛からないようにする
+      p.volume = 1;
       p.play();
       p.timeUpdateEventInterval = 0.25;
     },
@@ -287,11 +286,6 @@ function ActiveSlide({
       if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
     };
   }, []);
-
-  // 音量スライダーの変更をアクティブなプレーヤーへ反映
-  useEffect(() => {
-    player.volume = volume;
-  }, [player, volume]);
 
   useEffect(() => {
     callbacksRef.current.onPlayerReady(player);
@@ -352,7 +346,6 @@ const VideoSlide = React.memo(function VideoSlide({
   width,
   height,
   isActive,
-  volume,
   onTap,
   onPlayerReady,
   onPlayerRelease,
@@ -371,7 +364,6 @@ const VideoSlide = React.memo(function VideoSlide({
           item={item}
           width={width}
           height={height}
-          volume={volume}
           onPlayerReady={onPlayerReady}
           onPlayerRelease={onPlayerRelease}
           onPlayingChange={onPlayingChange}
@@ -413,6 +405,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   widthRef.current = width;
   onIndexChangeRef.current = onIndexChange;
 
+  // アプリ内音量スライダーはシステム音量（iOS の音量ボタン等）と双方向に同期する
   const [volume, setVolume] = useState(1);
   const [playing, setPlaying] = useState(true);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -441,6 +434,28 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   playingRef.current = playing;
   const controlsVisibleRef = useRef(controlsVisible);
   controlsVisibleRef.current = controlsVisible;
+
+  // ----------------------------------------
+  // System volume sync
+  // ----------------------------------------
+
+  // アプリ内の音量スライダーは端末のシステム音量と双方向に同期する。
+  // 開いたときに現在値を読み、ハードウェア音量ボタン等の変更を購読する。
+  const syncSystemVolume = useCallback(() => {
+    VolumeManager.getVolume()
+      .then((result) => setVolume(clampVolume(result.volume)))
+      .catch((error) => {
+        console.warn("Volume get error:", error);
+      });
+  }, []);
+
+  useEffect(() => {
+    syncSystemVolume();
+    const subscription = VolumeManager.addVolumeListener((result) => {
+      setVolume(clampVolume(result.volume));
+    });
+    return () => subscription.remove();
+  }, [syncSystemVolume]);
 
   // ----------------------------------------
   // Open / close / orientation
@@ -564,6 +579,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       closeVolume();
     } else {
       clearHideTimer(); // 開いている間は操作UIを消さない
+      syncSystemVolume(); // 開いた時点のシステム音量に合わせる
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setVolumeOpen(true);
       scheduleVolumeClose();
@@ -758,7 +774,6 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
         width={width}
         height={height}
         isActive={pageIndex === currentIndex}
-        volume={volume}
         onTap={handleBackgroundTap}
         onPlayerReady={handlePlayerReady}
         onPlayerRelease={handlePlayerRelease}
@@ -771,7 +786,6 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       width,
       height,
       currentIndex,
-      volume,
       handleBackgroundTap,
       handlePlayerReady,
       handlePlayerRelease,
@@ -782,8 +796,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   );
 
   const extraData = useMemo(
-    () => ({ currentIndex, width, height, volume }),
-    [currentIndex, width, height, volume],
+    () => ({ currentIndex, width, height }),
+    [currentIndex, width, height],
   );
 
   if (!currentItem) return null;
@@ -837,8 +851,13 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   };
 
   const handleVolumeChange = (value: number) => {
-    // アクティブなプレーヤーへは ActiveSlide 側の effect で反映する
-    setVolume(value);
+    const next = clampVolume(value);
+    setVolume(next);
+    // スライダーの値をそのままシステム音量へ反映する。
+    // showUI: true で OS の音量 UI は通常どおり出す（音量ボタン操作とも同じ振る舞い）
+    VolumeManager.setVolume(next, { showUI: true }).catch((error) => {
+      console.warn("Volume set error:", error);
+    });
   };
 
   const handleVolumeSlideStart = () => {
