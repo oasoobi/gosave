@@ -19,13 +19,15 @@ export type DownloadQueueContextType = {
   queue: QueueItem[];
   addDownload: (item: ScrapedItem, quality?: DownloadQuality) => void;
   cancelDownload: (id: string) => void;
+  maxConcurrentDownloads: number;
+  setMaxConcurrentDownloads: (n: number) => void;
 };
 
 const DownloadQueueContext = createContext<DownloadQueueContextType | undefined>(undefined);
 
 export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const isProcessing = useRef(false);
+  const [maxConcurrentDownloads, setMaxConcurrentDownloads] = useState(2); // デフォルト2件
 
   // キューに追加
   const addDownload = useCallback((item: ScrapedItem, quality?: DownloadQuality) => {
@@ -41,44 +43,45 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
     ]);
   }, []);
 
-  // ダウンロード処理（直列実行）
+  // ダウンロード処理（最大maxConcurrentDownloads件まで並列実行）
   useEffect(() => {
-    if (isProcessing.current) return;
-    const next = queue.find(q => q.status === "queued");
-    if (!next) return;
+    const downloadingCount = queue.filter(q => q.status === "downloading").length;
+    const availableSlots = maxConcurrentDownloads - downloadingCount;
+    if (availableSlots <= 0) return;
 
-    isProcessing.current = true;
-    setQueue(qs => qs.map(q =>
-      q.id === next.id ? { ...q, status: "downloading" } : q
-    ));
+    const nextPendings = queue.filter(q => q.status === "pending").slice(0, availableSlots);
+    if (nextPendings.length === 0) return;
 
-    const handle = downloadMedia(next.item, {
-      onProgress: (progress) => {
-        setQueue(qs => qs.map(q =>
-          q.id === next.id ? { ...q, progress } : q
-        ));
-      }
-    }, next.quality);
+    nextPendings.forEach(next => {
+      setQueue(qs => qs.map(q =>
+        q.id === next.id ? { ...q, status: "downloading" } : q
+      ));
 
-    setQueue(qs => qs.map(q =>
-      q.id === next.id ? { ...q, handle } : q
-    ));
+      const handle = downloadMedia(next.item, {
+        onProgress: (progress) => {
+          setQueue(qs => qs.map(q =>
+            q.id === next.id ? { ...q, progress } : q
+          ));
+        }
+      }, next.quality);
 
-    handle.promise
-      .then(() => {
-        setQueue(qs => qs.map(q =>
-          q.id === next.id ? { ...q, status: "completed" } : q
-        ));
-      })
-      .catch((err) => {
-        setQueue(qs => qs.map(q =>
-          q.id === next.id ? { ...q, status: err.name === "DownloadCancelledError" ? "cancelled" : "failed", error: err.message } : q
-        ));
-      })
-      .finally(() => {
-        isProcessing.current = false;
-      });
-  }, [queue]);
+      setQueue(qs => qs.map(q =>
+        q.id === next.id ? { ...q, handle } : q
+      ));
+
+      handle.promise
+        .then(() => {
+          setQueue(qs => qs.map(q =>
+            q.id === next.id ? { ...q, status: "completed" } : q
+          ));
+        })
+        .catch((err) => {
+          setQueue(qs => qs.map(q =>
+            q.id === next.id ? { ...q, status: err.name === "DownloadCancelledError" ? "cancelled" : "failed", error: err.message } : q
+          ));
+        });
+    });
+  }, [queue, maxConcurrentDownloads]);
 
   // キャンセル
   const cancelDownload = useCallback((id: string) => {
@@ -92,7 +95,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   return (
-    <DownloadQueueContext.Provider value={{ queue, addDownload, cancelDownload }}>
+    <DownloadQueueContext.Provider value={{ queue, addDownload, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads }}>
       {children}
     </DownloadQueueContext.Provider>
   );

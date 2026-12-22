@@ -36,6 +36,8 @@ import {
 import { useState } from 'react';
 import { PlatformColor, View, Image as RNImage } from 'react-native';
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
+import { Picker } from '@expo/ui/swift-ui';
+import { tag } from '@expo/ui/swift-ui/modifiers';
 
 function Thumbnail({ url }: { id: string; url?: string }) {
   return (
@@ -64,7 +66,7 @@ export function DownloadQueueButton() {
   const [detent, setDetent] = useState<PresentationDetent>('medium');
   const [notifications, setNotifications] = useState(true);
   const [sound, setSound] = useState(true);
-  const { queue, cancelDownload } = useDownloadQueue();
+  const { queue, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads } = useDownloadQueue();
 
   const open = () => {
     setDetent('medium');
@@ -105,6 +107,20 @@ export function DownloadQueueButton() {
                   ),
                 ]}
               >
+              <Section title="同時ダウンロード数">
+                <Picker
+                  label="同時ダウンロード数"
+                  selection={String(maxConcurrentDownloads)}
+                  onSelectionChange={v => setMaxConcurrentDownloads(Number(v))}
+                >
+                  {[1, 2, 3, 4, 5].map(n => (
+                    <Text key={n} modifiers={[tag(String(n))]}>
+                      {n} 件
+                    </Text>
+                  ))}
+                </Picker>
+              </Section>
+
               <Section footer={<Text>キューは空です</Text>}>
                   {queue.length !== 0 && (
                     queue.toReversed().map((item) => {

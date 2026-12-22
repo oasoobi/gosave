@@ -823,19 +823,10 @@ export function VideoPlayerModal({ item, onClose }: Props) {
           >
             <View className="mb-2.5 flex-row items-center justify-between">
               <Text className="text-[13px] text-white">{progressLabel()}</Text>
-              <Text className="text-[13px] text-white tabular-nums">
-                {progressPercentage !== null ? `${progressPercentage}%` : ""}
-              </Text>
+              {/* ダウンロード進捗表示はグローバルキューで管理するようになったため削除 */}
             </View>
 
-            {progressPercentage !== null && (
-              <View className="h-1 rounded-xs bg-[#808080]/30">
-                <View
-                  className="h-full rounded-xs bg-[#0A84FF]"
-                  style={{ width: `${progressPercentage}%` }}
-                />
-              </View>
-            )}
+            {/* ダウンロード進捗バーもグローバルキューで管理するようになったため削除 */}
           </GlassView>
         )}
       </View>
