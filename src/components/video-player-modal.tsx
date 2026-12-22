@@ -743,10 +743,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   const handleBackgroundTap = useCallback(() => {
     if (controlsVisibleRef.current) {
-      if (playingRef.current) {
-        setControlsVisible(false);
-        clearHideTimer();
-      }
+      // 再生中だけでなく一時停止中・再生終了後も、画面タップでコントロールを隠す
+      setControlsVisible(false);
+      clearHideTimer();
     } else {
       showControls();
     }
