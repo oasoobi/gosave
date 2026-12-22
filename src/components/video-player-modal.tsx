@@ -409,6 +409,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const [volume, setVolume] = useState(1);
   const [playing, setPlaying] = useState(true);
   const [controlsVisible, setControlsVisible] = useState(true);
+  // 中央の再生/一時停止・±10秒ボタン群だけの表示状態（スワイプ中・切り替え直後は隠す）
+  const [centerControlsVisible, setCenterControlsVisible] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isSliding, setIsSliding] = useState(false);
@@ -427,13 +429,13 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastOffsetXRef = useRef(0);
   const controlsOpacity = useRef(new Animated.Value(1)).current;
-  // 非表示にするときのフェード時間。スワイプ時は 0（即座に隠す）にする
-  const controlsFadeDurationRef = useRef(220);
 
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const controlsVisibleRef = useRef(controlsVisible);
   controlsVisibleRef.current = controlsVisible;
+  const centerControlsVisibleRef = useRef(centerControlsVisible);
+  centerControlsVisibleRef.current = centerControlsVisible;
 
   // ----------------------------------------
   // System volume sync
@@ -524,26 +526,29 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   const showControls = useCallback(() => {
     setControlsVisible(true);
+    setCenterControlsVisible(true);
     scheduleHide();
   }, [scheduleHide]);
 
-  // スワイプ開始・ページ切り替え時はコントロール（再生ボタン群）を即座に隠す。
-  // 自動非表示タイマーもクリアし、ユーザーが画面をタップするまで出さない。
-  const hideControlsImmediately = useCallback(() => {
-    clearHideTimer();
-    controlsFadeDurationRef.current = 0;
-    setVolumeOpen(false);
-    setControlsVisible(false);
-  }, [clearHideTimer]);
+  // スワイプ終了後、コントロールが表示されたままなら自動非表示タイマーをかけ直す
+  const resumeAutoHide = useCallback(() => {
+    if (controlsVisibleRef.current) scheduleHide();
+  }, [scheduleHide]);
+
+  // スワイプ開始・ページ切り替え時は中央の再生/一時停止・±10秒ボタン群だけを即座に隠す。
+  // それ以外のコントロール（上部ボタン・音量・下部のタイトル/シークバー等）は表示状態を維持し、
+  // 中央ボタン群はユーザーが画面をタップしたときに再表示する。
+  const hideCenterControls = useCallback(() => {
+    setCenterControlsVisible(false);
+  }, []);
 
   // Fade controls
   useEffect(() => {
     Animated.timing(controlsOpacity, {
       toValue: controlsVisible ? 1 : 0,
-      duration: controlsVisible ? 220 : controlsFadeDurationRef.current,
+      duration: 220,
       useNativeDriver: true,
     }).start();
-    if (controlsVisible) controlsFadeDurationRef.current = 220;
   }, [controlsVisible, controlsOpacity]);
 
   useEffect(() => {
@@ -635,7 +640,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   }, [showControls]);
 
   // 表示アイテムが切り替わったら、新しいアイテム向けに状態をリセットする。
-  // 切り替え直後はコントロールを自動で出し直さない（タップしたときだけ表示）。
+  // 切り替え直後は中央のボタン群だけを隠し、それ以外のコントロールの表示状態は維持する。
   const previousIndexRef = useRef(currentIndex);
   useEffect(() => {
     if (previousIndexRef.current === currentIndex) return;
@@ -645,11 +650,11 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     setCurrentTime(0);
     setDuration(0);
     setPlaying(true);
-    hideControlsImmediately();
+    hideCenterControls();
     setIsSliding(false);
     setDownloading(false);
     setSharing(false);
-  }, [currentIndex, hideControlsImmediately]);
+  }, [currentIndex, hideCenterControls]);
 
   // ----------------------------------------
   // Horizontal pager
@@ -680,22 +685,27 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   );
 
   const handleScrollBeginDrag = useCallback(() => {
-    // スワイプを始めた瞬間にコントロールを隠す
-    hideControlsImmediately();
-  }, [hideControlsImmediately]);
+    // スワイプを始めた瞬間に中央の再生/±10秒ボタン群だけを隠す（他のコントロールは残す）。
+    // スワイプ中に残りのコントロールが自動非表示にならないようタイマーは止めておき、
+    // スワイプ終了後に改めてかけ直す。
+    clearHideTimer();
+    hideCenterControls();
+  }, [clearHideTimer, hideCenterControls]);
 
   const handleMomentumScrollBegin = useCallback(() => {
     clearSettleTimer();
-    hideControlsImmediately();
-  }, [clearSettleTimer, hideControlsImmediately]);
+    clearHideTimer();
+    hideCenterControls();
+  }, [clearHideTimer, clearSettleTimer, hideCenterControls]);
 
   const handleMomentumScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       clearSettleTimer();
       lastOffsetXRef.current = event.nativeEvent.contentOffset.x;
       settleIndexFromOffset(event.nativeEvent.contentOffset.x);
+      resumeAutoHide();
     },
-    [clearSettleTimer, settleIndexFromOffset],
+    [clearSettleTimer, resumeAutoHide, settleIndexFromOffset],
   );
 
   // onMomentumScrollEnd が来ない低速ドラッグに備えたフォールバック
@@ -706,9 +716,10 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       settleTimerRef.current = setTimeout(() => {
         settleTimerRef.current = null;
         settleIndexFromOffset(lastOffsetXRef.current);
+        resumeAutoHide();
       }, 400);
     },
-    [clearSettleTimer, settleIndexFromOffset],
+    [clearSettleTimer, resumeAutoHide, settleIndexFromOffset],
   );
 
   const alignScrollToCurrent = useCallback(() => {
@@ -758,11 +769,12 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   // ----------------------------------------
 
   const handleBackgroundTap = useCallback(() => {
-    if (controlsVisibleRef.current) {
-      // 再生中だけでなく一時停止中・再生終了後も、画面タップでコントロールを隠す
+    if (controlsVisibleRef.current && centerControlsVisibleRef.current) {
+      // 再生中だけでなく一時停止中・再生終了後も、画面タップでコントロールを隠す (#36)
       setControlsVisible(false);
       clearHideTimer();
     } else {
+      // 全体が隠れているとき、またはスワイプで中央ボタン群だけ隠れているときは表示する
       showControls();
     }
   }, [clearHideTimer, showControls]);
@@ -1194,11 +1206,14 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
             </Pressable>
           </GlassView>
 
-          {/* Center controls */}
+          {/* Center controls（スワイプ中・切り替え直後は中央の再生/±10秒ボタン群だけを隠す） */}
           <View
-            pointerEvents="box-none"
+            pointerEvents={centerControlsVisible ? "box-none" : "none"}
             className="absolute inset-0 flex-row items-center justify-center"
-            style={{ gap: isLandscape ? 120 : 44 }}
+            style={{
+              gap: isLandscape ? 120 : 44,
+              opacity: centerControlsVisible ? 1 : 0,
+            }}
           >
             <GlassView
               glassEffectStyle="regular"
