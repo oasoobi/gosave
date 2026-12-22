@@ -43,6 +43,7 @@ import { duofileJpNetAdapter } from "./jp-net";
 import { video1twimgimageComAdapter } from "./video-twimg1-com";
 import { videoTwimgJpAdapter } from "./video-twimg-jp";
 import { videoTwimgVideoJpAdapter } from "./video-twimg-video-jp";
+import { gofileMenAdapter } from "./gofile-men";
 
 export const allAdapters: ScraperAdapter[] = [
   gigafileInAdapter,
@@ -86,7 +87,8 @@ export const allAdapters: ScraperAdapter[] = [
   duofileJpNetAdapter,
   video1twimgimageComAdapter,
   videoTwimgJpAdapter,
-  videoTwimgVideoJpAdapter
+  videoTwimgVideoJpAdapter,
+  gofileMenAdapter
 ];
 
 export function registerAllAdapters(registry: AdapterRegistry): void {
