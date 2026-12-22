@@ -74,9 +74,9 @@ jobs:
           git push -f origin refs/tags/nightly
 
           if gh release view nightly >/dev/null 2>&1; then
-            gh release upload nightly gofilesave-unsigned.ipa --clobber
+            gh release upload nightly GoSave-unsigned.ipa --clobber
             gh release edit nightly --title "$TITLE" --notes "$NOTES" --prerelease
           else
-            gh release create nightly gofilesave-unsigned.ipa \
+            gh release create nightly GoSave-unsigned.ipa \
               --title "$TITLE" --notes "$NOTES" --prerelease
           fi
