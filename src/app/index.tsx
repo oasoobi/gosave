@@ -1,5 +1,5 @@
 import { Button, Host, Image } from "@expo/ui/swift-ui";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { PlatformColor, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,6 +15,7 @@ import { VideoPlayerModal } from "@/components/video-player-modal";
 import { Spacing } from "@/constants/theme";
 import type { ScrapedItem } from "@/engine/types";
 import { useScrape } from "@/hooks/use-scrape";
+import { filterPlayableItems, findItemIndex } from "@/lib/swipe-navigation";
 import { webViewLoader } from "@/scraper";
 import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
 import { GlassView } from "expo-glass-effect";
@@ -57,7 +58,7 @@ function GlassButton({
 
 export default function HomeScreen() {
   const [value, setValue] = useState("");
-  const [selectedItem, setSelectedItem] = useState<ScrapedItem | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const {
     items,
     loading,
@@ -67,6 +68,9 @@ export default function HomeScreen() {
     removeHistoryItem,
     clearAllHistory,
   } = useScrape();
+
+  // 再生できる動画だけをスワイプの対象にする（写真のみのアイテムは飛ばす）
+  const playableItems = useMemo(() => filterPlayableItems(items), [items]);
 
   const safeAreaInsets = useSafeAreaInsets();
   const restingBottom = safeAreaInsets.bottom + Spacing.one + Spacing.two;
@@ -79,9 +83,26 @@ export default function HomeScreen() {
     void scrape(input);
   };
 
-  const openItem = useCallback((item: ScrapedItem) => {
-    if (item.mediaUrl) setSelectedItem(item);
-  }, []);
+  const openItem = useCallback(
+    (item: ScrapedItem) => {
+      if (!item.mediaUrl) return;
+      const index = findItemIndex(playableItems, item);
+      if (index >= 0) setSelectedIndex(index);
+    },
+    [playableItems],
+  );
+
+  const closePlayer = useCallback(() => setSelectedIndex(null), []);
+
+  // 再生中に検索結果が入れ替わったときは、選択位置を範囲内/閉じるに寄せる
+  useEffect(() => {
+    if (selectedIndex === null) return;
+    if (playableItems.length === 0) {
+      setSelectedIndex(null);
+    } else if (selectedIndex >= playableItems.length) {
+      setSelectedIndex(playableItems.length - 1);
+    }
+  }, [playableItems.length, selectedIndex]);
 
   return (
     <View className="flex-1 items-center bg-background">
@@ -111,11 +132,12 @@ export default function HomeScreen() {
         restingBottom={restingBottom}
       />
 
-      {selectedItem && (
+      {selectedIndex !== null && playableItems.length > 0 && (
         <VideoPlayerModal
-          key={selectedItem.id}
-          item={selectedItem}
-          onClose={() => setSelectedItem(null)}
+          items={playableItems}
+          index={selectedIndex}
+          onIndexChange={setSelectedIndex}
+          onClose={closePlayer}
         />
       )}
 
