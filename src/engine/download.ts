@@ -6,6 +6,8 @@ import {
 } from "munim-ffmpeg";
 
 import type { ScrapedItem } from "@/engine/types";
+import { resolveHlsDownloadPlan } from "./hls";
+import { downloadAndRemuxHls } from "./hls-download";
 
 export type DownloadStage =
   | "downloading"
@@ -20,6 +22,10 @@ export interface DownloadProgress {
   totalBytes?: number;
   timeMs?: number;
   speed?: number;
+  /** HLS 並列ダウンロード時: 取得が完了したパーツ数（init + セグメント） */
+  segmentsCompleted?: number;
+  /** HLS 並列ダウンロード時: 取得対象の総パーツ数（init + セグメント） */
+  segmentsTotal?: number;
 }
 
 export interface DownloadQuality {
@@ -289,6 +295,92 @@ async function saveToLibrary(uri: string): Promise<MediaLibrary.Asset> {
   return MediaLibrary.createAssetAsync(uri);
 }
 
+async function directHlsDownload(options: {
+  url: string;
+  headers?: Record<string, string>;
+  outputFile: File;
+  isCancelled: () => boolean;
+  onProgress?: (progress: DownloadProgress) => void;
+  onLog?: (message: string) => void;
+  onSessionCreated?: (sessionId: number) => void;
+}): Promise<void> {
+  const { url, headers, outputFile } = options;
+  const report = options.onProgress;
+  const headerString = getHeaders(headers);
+
+  let durationMs: number | undefined;
+
+  const args = [
+    "-y",
+    "-hide_banner",
+    ...(headerString
+      ? ["-headers", headerString]
+      : []),
+    "-i",
+    url,
+    "-map",
+    "0:v:0",
+    "-map",
+    "0:a:0?",
+    "-c",
+    "copy",
+    "-movflags",
+    "+faststart",
+    "-f",
+    "mp4",
+    outputFile.uri,
+  ];
+
+  const result = await execute(
+    args,
+
+    (message) => {
+      options.onLog?.(message);
+
+      const match = message.match(
+        /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/
+      );
+
+      if (match) {
+        durationMs =
+          (
+            Number(match[1]) * 3600 +
+            Number(match[2]) * 60 +
+            Number(match[3])
+          ) * 1000;
+      }
+    },
+
+    (timeMs, sizeBytes, _bitrate, speed) => {
+      report?.({
+        stage: "converting",
+        progress: durationMs
+          ? Math.min(timeMs / durationMs, 1)
+          : undefined,
+        bytesDownloaded: sizeBytes,
+        timeMs,
+        speed,
+      });
+    },
+
+    (id) => {
+      options.onSessionCreated?.(id);
+    }
+  );
+
+  if (options.isCancelled() || result.cancelled) {
+    throw new DownloadCancelledError();
+  }
+
+  if (!result.success) {
+    throw new Error(
+      result.failStackTrace ||
+        result.output ||
+        `FFmpeg failed: ${result.returnCode}`
+    );
+  }
+}
+
 export function downloadMedia(
   item: ScrapedItem,
   callbacks: DownloadCallbacks = {},
@@ -343,87 +435,81 @@ export function downloadMedia(
 
       // HLS download and conversion.
       if (hls) {
-        report?.({
-          stage: "converting",
-          progress: 0,
-        });
-
-        let durationMs: number | undefined;
-
-        const headerString = getHeaders(headers);
-
-        const args = [
-          "-y",
-          "-hide_banner",
-          ...(headerString
-            ? ["-headers", headerString]
-            : []),
-          "-i",
+        // munim-ffmpeg のネイティブ実行は直列なので、セグメントを HTTP で
+        // 並列取得してからローカルファイルだけで remux する。
+        const resolution = await resolveHlsDownloadPlan(
           downloadUrl,
-          "-map",
-          "0:v:0",
-          "-map",
-          "0:a:0?",
-          "-c",
-          "copy",
-          "-movflags",
-          "+faststart",
-          "-f",
-          "mp4",
-          outputFile.uri,
-        ];
-
-        const result = await execute(
-          args,
-
-          (message) => {
-            callbacks.onLog?.(message);
-
-            const match = message.match(
-              /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/
-            );
-
-            if (match) {
-              durationMs =
-                (
-                  Number(match[1]) * 3600 +
-                  Number(match[2]) * 60 +
-                  Number(match[3])
-                ) * 1000;
-            }
-          },
-
-          (timeMs, sizeBytes, _bitrate, speed) => {
-            report?.({
-              stage: "converting",
-              progress: durationMs
-                ? Math.min(timeMs / durationMs, 1)
-                : undefined,
-              bytesDownloaded: sizeBytes,
-              timeMs,
-              speed,
+          async (playlistUrl) => {
+            const response = await fetch(playlistUrl, {
+              headers,
+              signal: abortController.signal,
             });
-          },
 
-          (id) => {
-            sessionId = id;
-
-            if (cancelled) {
-              cancelFFmpeg(id);
+            if (!response.ok) {
+              throw new Error(
+                `Playlist request failed: ${response.status}`
+              );
             }
+
+            return response.text();
           }
         );
 
-        if (cancelled || result.cancelled) {
+        if (cancelled) {
           throw new DownloadCancelledError();
         }
 
-        if (!result.success) {
-          throw new Error(
-            result.failStackTrace ||
-            result.output ||
-            `FFmpeg failed: ${result.returnCode}`
+        if (resolution.supported) {
+          callbacks.onLog?.(
+            `[Download] HLS parallel segments: ${resolution.plan.segments.length}` +
+              (resolution.plan.initSegmentUrl ? " (+ fMP4 init)" : "")
           );
+
+          await downloadAndRemuxHls({
+            plan: resolution.plan,
+            outputFile,
+            headers,
+            signal: abortController.signal,
+            isCancelled: () => cancelled,
+            onProgress: report,
+            onLog: callbacks.onLog,
+            onSessionCreated: (id) => {
+              sessionId = id;
+
+              if (cancelled) {
+                cancelFFmpeg(id);
+              }
+            },
+          });
+
+          if (cancelled) {
+            throw new DownloadCancelledError();
+          }
+        } else {
+          callbacks.onLog?.(
+            `[Download] HLS parallel path skipped (${resolution.reason}); using ffmpeg directly`
+          );
+
+          report?.({
+            stage: "converting",
+            progress: 0,
+          });
+
+          await directHlsDownload({
+            url: downloadUrl,
+            headers,
+            outputFile,
+            isCancelled: () => cancelled,
+            onProgress: report,
+            onLog: callbacks.onLog,
+            onSessionCreated: (id) => {
+              sessionId = id;
+
+              if (cancelled) {
+                cancelFFmpeg(id);
+              }
+            },
+          });
         }
       }
 
