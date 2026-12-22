@@ -528,13 +528,16 @@ export function downloadMedia(
             signal: abortController.signal,
 
             onProgress: ({ bytesWritten, totalBytes }) => {
+              // expo-file-system は Content-Length が無い場合 totalBytes を -1 で返す。
+              const hasTotalBytes = Number.isFinite(totalBytes) && totalBytes > 0;
+
               report?.({
                 stage: "downloading",
-                progress: totalBytes > 0
+                progress: hasTotalBytes
                   ? bytesWritten / totalBytes
                   : undefined,
                 bytesDownloaded: bytesWritten,
-                totalBytes,
+                totalBytes: hasTotalBytes ? totalBytes : undefined,
               });
             },
           }

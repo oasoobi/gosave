@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from "react";
 import { downloadMedia, DownloadProgress, DownloadHandle } from "@/engine/download";
 import type { ScrapedItem } from "@/engine/types";
+import { retainDownloadSize } from "@/lib/download-size";
 
 // キューの各アイテム型
 import type { DownloadQuality } from "@/engine/download";
@@ -60,7 +61,7 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
       const handle = downloadMedia(next.item, {
         onProgress: (progress) => {
           setQueue(qs => qs.map(q =>
-            q.id === next.id ? { ...q, progress } : q
+            q.id === next.id ? { ...q, progress: retainDownloadSize(q.progress, progress) } : q
           ));
         }
       }, next.quality);

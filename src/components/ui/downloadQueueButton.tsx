@@ -33,7 +33,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 import { Image as RNImage, PlatformColor } from 'react-native';
-import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
+import { useDownloadQueue, type QueueItem } from '@/contexts/DownloadQueueContext';
+import { formatDownloadSize } from '@/lib/download-size';
 
 function Thumbnail({ url }: { id: string; url?: string }) {
   return (
@@ -55,6 +56,25 @@ function Thumbnail({ url }: { id: string; url?: string }) {
       )}
     </VStack>
   );
+}
+
+function getStatusLabel(
+  status: QueueItem['status'],
+  progress: QueueItem['progress'],
+): string {
+  if (status === 'queued') return '待機中';
+  if (status === 'completed') return '完了';
+  if (status === 'failed') return 'ダウンロード失敗';
+  if (status === 'cancelled') return 'キャンセル済み';
+
+  // status === 'downloading'
+  if (progress?.stage === 'converting') return '変換中';
+  if (progress?.stage === 'saving') return '保存中';
+
+  const ratio = progress?.progress;
+  return typeof ratio === 'number' && Number.isFinite(ratio)
+    ? `${Math.round(ratio * 100)}%`
+    : 'ダウンロード中';
 }
 
 export function DownloadQueueButton() {
@@ -101,12 +121,19 @@ export function DownloadQueueButton() {
                   ),
                 ]}
               >
-              <Section footer={<Text>キューは空です</Text>}>
+              <Section
+                footer={
+                  queue.length === 0 ? <Text>キューは空です</Text> : undefined
+                }
+              >
                   {queue.length !== 0 && (
                     queue.toReversed().map((item) => {
                       const progress = item.progress?.progress;
-                      const percentage =
-                        progress !== undefined ? Math.round(progress * 100) : 0;
+                      const gaugeValue =
+                        typeof progress === 'number' && Number.isFinite(progress)
+                          ? Math.min(Math.max(progress, 0), 1)
+                          : 0;
+                      const sizeLabel = formatDownloadSize(item.progress);
 
                       return (
                         <HStack key={item.id} spacing={12}>
@@ -128,16 +155,19 @@ export function DownloadQueueButton() {
                                 foregroundStyle(PlatformColor('secondaryLabel')),
                               ]}
                             >
-                              {item.status === 'queued'
-                                ? '待機中'
-                                : item.status === 'downloading'
-                                  ? `${percentage}%`
-                                  : item.status === 'completed'
-                                    ? '完了'
-                                    : item.status === 'failed'
-                                      ? 'ダウンロード失敗'
-                                      : 'キャンセル済み'}
+                              {getStatusLabel(item.status, item.progress)}
                             </Text>
+
+                            {sizeLabel ? (
+                              <Text
+                                modifiers={[
+                                  font({ size: 11 }),
+                                  foregroundStyle(PlatformColor('secondaryLabel')),
+                                ]}
+                              >
+                                {sizeLabel}
+                              </Text>
+                            ) : null}
 
                             {item.status === 'failed' && item.error && (
                               <Text
@@ -155,7 +185,7 @@ export function DownloadQueueButton() {
 
                           <HStack>
                             {item.status === 'downloading' ? (
-                              <Gauge value={progress ?? 0} modifiers={[
+                              <Gauge value={gaugeValue} modifiers={[
                                 gaugeStyle("circularCapacity"),
                                 scaleEffect(0.4),
                                 foregroundStyle(PlatformColor("label"))
