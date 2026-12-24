@@ -49,8 +49,16 @@ export function DownloadToast() {
     prev.current = current;
 
     if (done.length > 0) {
+      const destinations = new Set(done.map((i) => i.savedTo));
+      const savedTo = destinations.size === 1 ? done[0].savedTo : undefined;
+      const title =
+        savedTo === 'app-library'
+          ? 'ライブラリに保存しました'
+          : savedTo === 'photos'
+            ? '写真アプリに保存しました'
+            : 'ダウンロード完了';
       setNotice({
-        title: 'ダウンロード完了',
+        title,
         body:
           done.length === 1
             ? done[0].item.title ?? 'No Title'

@@ -40,6 +40,7 @@ import {
   getShareVideoExtension,
   getShareVideoFilename,
 } from "@/lib/share-filename";
+import { isUriInsideDirectory } from "@/lib/app-library-rules";
 import {
   clampItemIndex,
   getPageIndexForOffset,
@@ -893,6 +894,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   if (!currentItem) return null;
 
+  // アプリ内ライブラリの動画（ローカルファイル）は保存済みなのでダウンロードボタンを出さない
+  const isLocalItem = currentItem.mediaUrl.startsWith("file://");
+
   // ----------------------------------------
   // Playback controls
   // ----------------------------------------
@@ -974,7 +978,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       case "converting":
         return "動画を変換中";
       case "saving":
-        return "写真ライブラリに保存中";
+        return "保存中";
       case "completed":
         return "完了";
       default:
@@ -983,7 +987,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   };
 
   const handleDownload = async () => {
-    if (!currentItem.mediaUrl) return;
+    // アプリ内ライブラリの動画（ローカルファイル）は保存済みなので何もしない
+    if (!currentItem.mediaUrl || currentItem.mediaUrl.startsWith("file://")) return;
 
     try {
       const isHls = /\.m3u8(?:$|[?#])/i.test(currentItem.mediaUrl);
@@ -1054,13 +1059,18 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const handleShare = async () => {
     if (!currentItem.mediaUrl || sharing || downloading) return;
 
-    const isHls = /\.m3u8(?:$|[?#])/i.test(currentItem.mediaUrl);
-    if (isHls) {
-      Alert.alert(
-        "共有できません",
-        "HLS形式の動画は、先にダウンロードして写真アプリから共有してください。",
-      );
-      return;
+    const mediaUrl = currentItem.mediaUrl;
+    const isLocalFile = mediaUrl.startsWith("file://");
+
+    if (!isLocalFile) {
+      const isHls = /\.m3u8(?:$|[?#])/i.test(mediaUrl);
+      if (isHls) {
+        Alert.alert(
+          "共有できません",
+          "HLS形式の動画は、ダウンロード完了後、「ライブラリ」タブまたは保存先から共有してください。",
+        );
+        return;
+      }
     }
 
     setSharing(true);
@@ -1072,21 +1082,30 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       }
 
       const filename = getShareVideoFilename(
-        currentItem.mediaUrl,
+        mediaUrl,
         currentItem.title,
       );
-      const ext = getShareVideoExtension(currentItem.mediaUrl, currentItem.title);
+      const ext = getShareVideoExtension(mediaUrl, currentItem.title);
+      const shareOptions = {
+        mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
+        UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
+      };
+
+      if (isLocalFile) {
+        // ライブラリ内のローカルファイルはコピーも削除もせず、そのファイルを直接共有する。
+        // dest は未設定のままなので finally でも何も削除されない。
+        await Sharing.shareAsync(mediaUrl, shareOptions);
+        return;
+      }
+
       dest = new File(Paths.cache, filename);
       if (dest.exists) dest.delete();
 
-      const file = await File.downloadFileAsync(currentItem.mediaUrl, dest, {
+      const file = await File.downloadFileAsync(mediaUrl, dest, {
         headers: currentItem.mediaHeaders,
       });
 
-      await Sharing.shareAsync(file.uri, {
-        mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
-        UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
-      });
+      await Sharing.shareAsync(file.uri, shareOptions);
     } catch (error) {
       console.error("Share failed:", error);
       Alert.alert(
@@ -1095,7 +1114,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
       );
     } finally {
       // 共有シートが閉じた後は、Caches に落とした共有用動画を残さない。
-      if (dest) {
+      // 二重ガードとして、実際の URI が Paths.cache 配下であることも確認してから削除する。
+      // ローカルファイル共有（dest 未設定）やライブラリのファイルは絶対に削除しない。
+      if (dest && isUriInsideDirectory(dest.uri, Paths.cache.uri)) {
         try {
           if (dest.exists) dest.delete();
         } catch (cleanupError) {
@@ -1236,17 +1257,19 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
                 className="h-12 w-24 rounded-3xl"
               >
                 <View className="flex-1 flex-row">
-                  <Pressable
-                    onPress={handleDownload}
-                    disabled={downloading}
-                    className="flex-1 items-center justify-center"
-                  >
-                    {downloading ? (
-                      <ActivityIndicator color="white" />
-                    ) : (
-                      <Icon name="arrow.down.to.line" size={18} />
-                    )}
-                  </Pressable>
+                  {!isLocalItem && (
+                    <Pressable
+                      onPress={handleDownload}
+                      disabled={downloading}
+                      className="flex-1 items-center justify-center"
+                    >
+                      {downloading ? (
+                        <ActivityIndicator color="white" />
+                      ) : (
+                        <Icon name="arrow.down.to.line" size={18} />
+                      )}
+                    </Pressable>
+                  )}
 
                   <Pressable
                     onPress={handleShare}

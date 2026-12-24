@@ -40,18 +40,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, PlatformColor } from 'react-native';
 
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
+import { useSettings } from '@/contexts/SettingsContext';
 import { clearAllCaches, getCacheStats, type CacheStats } from '@/lib/cache';
 import { formatCacheStats } from '@/lib/cache-rules';
 import Constants from 'expo-constants';
 
 const { version, extra } = Constants.expoConfig ?? {};
 
-const options = ['アプリ内ライブラリ', '写真アプリ', 'クラウドストレージ'];
+const SAVE_DESTINATION_OPTIONS = [
+  { value: 'app-library', label: 'アプリ内ライブラリ' },
+  { value: 'photos', label: '写真アプリ' },
+] as const;
 
 export function SettingsButton() {
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
   const { maxConcurrentDownloads, setMaxConcurrentDownloads, queue } = useDownloadQueue();
+  const { saveDestination, setSaveDestination, isLoaded } = useSettings();
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [cacheLoading, setCacheLoading] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -151,7 +156,7 @@ export function SettingsButton() {
 
     Alert.alert(
       'キャッシュを削除しますか？',
-      `${detail}写真アプリに保存済みの動画や画像、アプリの設定は削除されません。`,
+      `${detail}写真アプリや「ライブラリ」に保存済みの動画、アプリの設定は削除されません。`,
       [
         { text: 'キャンセル', style: 'cancel' },
         {
@@ -213,28 +218,61 @@ export function SettingsButton() {
               >
                 <Section
                   header={<Text>デフォルトの保存先</Text>}
+                  footer={
+                    <VStack alignment="leading" spacing={2}>
+                      {isLoaded && (
+                        <Text>
+                          {saveDestination === 'app-library'
+                            ? 'ダウンロードした動画はアプリ内の「ライブラリ」タブに保存されます（アプリを削除すると消えます）。'
+                            : '端末の写真アプリに保存します（初回に写真への追加の許可が必要です）。'}
+                        </Text>
+                      )}
+                      <Text>クラウドストレージへの保存は今後対応予定です。</Text>
+                    </VStack>
+                  }
                 >
-                  <Picker label="選択肢" modifiers={[pickerStyle('inline'), labelsHidden()]}>
-                    {options.map((option) => (
-                      <Text key={option} modifiers={[tag(option)]}>
-                        {option}
-                      </Text>
-                    ))}
-                  </Picker>
+                  {isLoaded ? (
+                    <Picker
+                      label="デフォルトの保存先"
+                      selection={saveDestination}
+                      onSelectionChange={value => {
+                        if (value === 'app-library' || value === 'photos') {
+                          setSaveDestination(value);
+                        }
+                      }}
+                      modifiers={[pickerStyle('inline'), labelsHidden()]}
+                    >
+                      {SAVE_DESTINATION_OPTIONS.map(option => (
+                        <Text key={option.value} modifiers={[tag(option.value)]}>
+                          {option.label}
+                        </Text>
+                      ))}
+                    </Picker>
+                  ) : (
+                    <Text modifiers={[foregroundStyle(PlatformColor('secondaryLabel'))]}>
+                      読み込み中…
+                    </Text>
+                  )}
                 </Section>
                 <Section title="同時ダウンロード数">
-                  <Picker
-                    label="同時ダウンロード数"
-                    selection={String(maxConcurrentDownloads)}
-                    onSelectionChange={value => setMaxConcurrentDownloads(Number(value))}
-                    modifiers={[pickerStyle('menu')]}
-                  >
-                    {[1, 2, 3, 4, 5].map(count => (
-                      <Text key={count} modifiers={[tag(String(count))]}>
-                        {count} 件
-                      </Text>
-                    ))}
-                  </Picker>
+                  {isLoaded ? (
+                    <Picker
+                      label="同時ダウンロード数"
+                      selection={String(maxConcurrentDownloads)}
+                      onSelectionChange={value => setMaxConcurrentDownloads(Number(value))}
+                      modifiers={[pickerStyle('menu')]}
+                    >
+                      {[1, 2, 3, 4, 5].map(count => (
+                        <Text key={count} modifiers={[tag(String(count))]}>
+                          {count} 件
+                        </Text>
+                      ))}
+                    </Picker>
+                  ) : (
+                    <Text modifiers={[foregroundStyle(PlatformColor('secondaryLabel'))]}>
+                      読み込み中…
+                    </Text>
+                  )}
                 </Section>
                 <Section
                   title="ストレージ"
@@ -242,7 +280,7 @@ export function SettingsButton() {
                     <Text>
                       {hasActiveDownloads
                         ? 'ダウンロード中はキャッシュを削除できません。完了してからもう一度お試しください。'
-                        : '写真アプリに保存済みのデータや設定は削除されません。'}
+                        : '写真アプリや「ライブラリ」に保存済みの動画と設定は削除されません。'}
                     </Text>
                   }
                 >

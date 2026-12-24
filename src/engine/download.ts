@@ -6,6 +6,9 @@ import {
 } from "munim-ffmpeg";
 
 import type { ScrapedItem } from "@/engine/types";
+import { saveToAppLibrary } from "@/lib/app-library";
+import { isUriInsideDirectory, type LibraryEntry } from "@/lib/app-library-rules";
+import type { SaveDestination } from "@/lib/app-settings-rules";
 import { resolveHlsDownloadPlan } from "./hls";
 import { downloadAndRemuxHls } from "./hls-download";
 
@@ -43,8 +46,12 @@ export interface DownloadCallbacks {
   onLog?: (message: string) => void;
 }
 
+export type SavedMedia =
+  | { destination: "photos"; asset: MediaLibrary.Asset }
+  | { destination: "app-library"; entry: LibraryEntry };
+
 export interface DownloadHandle {
-  promise: Promise<MediaLibrary.Asset>;
+  promise: Promise<SavedMedia>;
   cancel: () => void;
 }
 
@@ -283,13 +290,15 @@ async function detectMediaType(
 }
 
 async function saveToLibrary(uri: string): Promise<MediaLibrary.Asset> {
-  const permission = await MediaLibrary.requestPermissionsAsync(
-    false,
-    ["video"]
-  );
+  // 写真アプリへは「追加」だけの権限でよいので writeOnly で要求する。
+  const permission = await MediaLibrary.requestPermissionsAsync(true, [
+    "video",
+  ]);
 
   if (!permission.granted) {
-    throw new Error("Photo library permission denied");
+    throw new Error(
+      "写真アプリへの保存が許可されていません。設定アプリで写真への追加を許可してください。"
+    );
   }
 
   return MediaLibrary.createAssetAsync(uri);
@@ -385,6 +394,7 @@ export function downloadMedia(
   item: ScrapedItem,
   callbacks: DownloadCallbacks = {},
   selectedQuality?: DownloadQuality,
+  destination: SaveDestination = "app-library",
 ): DownloadHandle {
   const abortController = new AbortController();
 
@@ -393,8 +403,12 @@ export function downloadMedia(
 
   const report = callbacks.onProgress;
 
-  const promise = (async (): Promise<MediaLibrary.Asset> => {
+  const promise = (async (): Promise<SavedMedia> => {
     let outputFile: File | undefined;
+    // 一時ファイルは通常 finally で削除するが、アプリ内ライブラリへ move 成功後は
+    // outputFile.uri が保存先を指すようになるため削除対象から外す。
+    let shouldDeleteTempOutput = true;
+    const cacheDirUri = Paths.cache.uri;
 
     try {
       if (!item.mediaUrl) {
@@ -554,19 +568,33 @@ export function downloadMedia(
         throw new DownloadCancelledError();
       }
 
-      // Save to Photos.
+      // Save to destination (photos / app-library).
       report?.({
         stage: "saving",
       });
 
-      const asset = await saveToLibrary(outputFile.uri);
+      let saved: SavedMedia;
+
+      if (destination === "photos") {
+        const asset = await saveToLibrary(outputFile.uri);
+        saved = { destination: "photos", asset };
+      } else {
+        const entry = await saveToAppLibrary(outputFile, item, {
+          mimeType: outputFile.type,
+          qualityLabel: selectedQuality?.label,
+        });
+        // move 成功後は outputFile.uri が library 配下を指す。
+        // 保存済みファイルを finally で削除しないよう、ここで削除対象から外す。
+        shouldDeleteTempOutput = false;
+        saved = { destination: "app-library", entry };
+      }
 
       report?.({
         stage: "completed",
         progress: 1,
       });
 
-      return asset;
+      return saved;
 
     } catch (error) {
       if (
@@ -578,9 +606,14 @@ export function downloadMedia(
 
       throw error;
     } finally {
-      // 写真ライブラリへの保存が完了した後は、Caches に置いた作業用ファイルを
-      // 成功・失敗・キャンセルのいずれでも残さない。
-      if (outputFile) {
+      // 作業用ファイルは成功・失敗・キャンセルのいずれでも残さない。
+      // ただし二重ガードとして、削除フラグに加えて実際の URI が Paths.cache 配下で
+      // あることも確認する（ライブラリへ移動済みの保存ファイルは絶対に消さない）。
+      if (
+        outputFile &&
+        shouldDeleteTempOutput &&
+        isUriInsideDirectory(outputFile.uri, cacheDirUri)
+      ) {
         try {
           if (outputFile.exists) {
             outputFile.delete();
