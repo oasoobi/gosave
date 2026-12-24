@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { View, type ViewStyle, Linking } from "react-native";
 import {setStringAsync} from "expo-clipboard"
 
+import { SelectionBadge } from "@/components/selection/selection-badge";
 import { VideoThumbnail } from "@/components/video-thumbnail";
 import type { ScrapedItem } from "@/engine/types";
 import { saveImage, shareImage } from "@/lib/image-actions";
@@ -46,12 +47,17 @@ type Props = {
   item: ScrapedItem;
   size: { width: number; height: number };
   radius: number;
+  /** 複数選択モード中は長押しメニューを出さず、選択丸バッジを重ねる */
+  selectionMode?: boolean;
+  selected?: boolean;
 };
 
 export const ItemThumbnail = React.memo(function ItemThumbnail({
   item,
   size,
   radius,
+  selectionMode = false,
+  selected = false,
 }: Props) {
   const [generated, setGenerated] = useState<{
     sourceUri: string;
@@ -99,31 +105,46 @@ export const ItemThumbnail = React.memo(function ItemThumbnail({
   const onSave = useCallback(() => void saveImage(uri), [uri]);
   const onShare = useCallback(() => void shareImage(uri), [uri]);
 
+  const badgeSize = Math.min(
+    28,
+    Math.max(18, Math.round(Math.min(size.width, size.height) * 0.32)),
+  );
+
+  const thumbnail = (
+    <RNHostView matchContents>
+      {/* タッチは SwiftUI 側に任せる(スクロール/長押しを奪わない) */}
+      <View pointerEvents="none" style={thumbStyle}>
+        {item.image ? (
+          <Image
+            source={{ uri: item.image }}
+            recyclingKey={item.image}
+            transition={0}
+            style={FILL}
+            contentFit="cover"
+          />
+        ) : item.mediaUrl ? (
+          <VideoThumbnail
+            uri={item.mediaUrl}
+            width={size.width}
+            height={size.height}
+            onGenerated={handleGenerated}
+          />
+        ) : null}
+        {selectionMode ? (
+          <SelectionBadge selected={selected} size={badgeSize} />
+        ) : null}
+      </View>
+    </RNHostView>
+  );
+
+  // 選択モード中はタップで選択をトグルするため、長押しコンテキストメニューは出さない。
+  if (selectionMode) {
+    return thumbnail;
+  }
+
   return (
     <ContextMenu>
-      <ContextMenu.Trigger>
-        <RNHostView matchContents>
-          {/* タッチは SwiftUI 側に任せる(スクロール/長押しを奪わない) */}
-          <View pointerEvents="none" style={thumbStyle}>
-            {item.image ? (
-              <Image
-                source={{ uri: item.image }}
-                recyclingKey={item.image}
-                transition={0}
-                style={FILL}
-                contentFit="cover"
-              />
-            ) : item.mediaUrl ? (
-              <VideoThumbnail
-                uri={item.mediaUrl}
-                width={size.width}
-                height={size.height}
-                onGenerated={handleGenerated}
-              />
-            ) : null}
-          </View>
-        </RNHostView>
-      </ContextMenu.Trigger>
+      <ContextMenu.Trigger>{thumbnail}</ContextMenu.Trigger>
 
       <ContextMenu.Preview>
         <RNHostView matchContents>

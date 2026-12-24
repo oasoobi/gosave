@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useRef, useCallback, useEffect } from "react";
+import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { downloadMedia, DownloadProgress, DownloadHandle } from "@/engine/download";
 import type { ScrapedItem } from "@/engine/types";
 import { retainDownloadSize } from "@/lib/download-size";
@@ -25,6 +25,8 @@ export type QueueItem = {
 export type DownloadQueueContextType = {
   queue: QueueItem[];
   addDownload: (item: ScrapedItem, quality?: DownloadQuality) => void;
+  /** 複数件をまとめてキューに追加する（一括ダウンロード用）。順番を保ち、1回の state 更新で追加する。 */
+  addDownloads: (items: ScrapedItem[], quality?: DownloadQuality) => void;
   cancelDownload: (id: string) => void;
   maxConcurrentDownloads: number;
   setMaxConcurrentDownloads: (n: number) => void;
@@ -34,23 +36,37 @@ const DownloadQueueContext = createContext<DownloadQueueContextType | undefined>
 
 export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  // 同じミリ秒に複数件追加しても ID が重複しないよう、単調増加の連番を付ける。
+  const queueIdSeqRef = useRef(0);
   // 同時ダウンロード数・保存先は設定として永続化する（SettingsContext）。
   const { maxConcurrentDownloads, setMaxConcurrentDownloads, saveDestination } = useSettings();
 
+  // 複数件をまとめてキューに追加する。
+  // すでに state に入っている既存キューとの順番を保ち、functional update で
+  // 1回の更新にまとめるので、連続で呼んでも前の追加が上書きされない。
+  const addDownloads = useCallback((items: ScrapedItem[], quality?: DownloadQuality) => {
+    if (items.length === 0) return;
+
+    const now = Date.now();
+    const startSeq = queueIdSeqRef.current;
+    queueIdSeqRef.current += items.length;
+
+    const newItems: QueueItem[] = items.map((item, index) => ({
+      id: `${item.mediaUrl ?? item.id}_${now}_${startSeq + index}`,
+      item,
+      quality,
+      destination: saveDestination,
+      status: "queued",
+      progress: null,
+    }));
+
+    setQueue(q => [...q, ...newItems]);
+  }, [saveDestination]);
+
   // キューに追加（保存先はこの時点の設定をスナップショットする）
   const addDownload = useCallback((item: ScrapedItem, quality?: DownloadQuality) => {
-    setQueue(q => [
-      ...q,
-      {
-        id: `${item.mediaUrl}_${Date.now()}`,
-        item,
-        quality,
-        destination: saveDestination,
-        status: "queued",
-        progress: null,
-      }
-    ]);
-  }, [saveDestination]);
+    addDownloads([item], quality);
+  }, [addDownloads]);
 
   // ダウンロード処理（最大maxConcurrentDownloads件まで並列実行）
   useEffect(() => {
@@ -112,8 +128,13 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   }, [queue]);
 
+  const value = useMemo(
+    () => ({ queue, addDownload, addDownloads, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads }),
+    [queue, addDownload, addDownloads, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads]
+  );
+
   return (
-    <DownloadQueueContext.Provider value={{ queue, addDownload, cancelDownload, maxConcurrentDownloads, setMaxConcurrentDownloads }}>
+    <DownloadQueueContext.Provider value={value}>
       {children}
     </DownloadQueueContext.Provider>
   );

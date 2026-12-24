@@ -2,13 +2,17 @@ import { NativeTabs } from 'expo-router/native-tabs';
 import { useColorScheme } from 'react-native';
 
 import { Colors } from '@/constants/theme';
+import { useSelectionMode } from '@/contexts/SelectionModeContext';
 
 export default function AppTabs() {
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  // 複数選択モード中はファイルアプリのようにタブバーを隠す
+  const { selectionModeActive } = useSelectionMode();
 
   return (
     <NativeTabs
+      hidden={selectionModeActive}
       backgroundColor={colors.background}
       indicatorColor={colors.backgroundElement}
       labelStyle={{ selected: { color: colors.text } }}>
