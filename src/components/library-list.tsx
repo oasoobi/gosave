@@ -6,6 +6,7 @@ import {
   LazyVStack,
   RNHostView,
   ScrollView,
+  Spacer,
   Text as SwiftText,
   VStack,
 } from "@expo/ui/swift-ui";
@@ -25,21 +26,34 @@ import {
 import { Image } from "expo-image";
 import { VideoView, useVideoPlayer } from "expo-video";
 import React, { memo, useCallback, useMemo, useState } from "react";
-import { StyleSheet, useColorScheme, View } from "react-native";
+import {
+  StyleSheet,
+  useColorScheme,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
+import { SelectionBadge } from "@/components/selection/selection-badge";
 import { VideoThumbnail } from "@/components/video-thumbnail";
 import { useTheme } from "@/hooks/use-theme";
 import { resolveLibraryEntryUri } from "@/lib/app-library";
 import type { LibraryEntry } from "@/lib/app-library-rules";
 import { formatBytes } from "@/lib/download-size";
+import type { ViewMode } from "@/lib/multi-select";
 import { getCachedThumbnail } from "@/lib/video-thumbnail-queue";
 
 type Modifiers = ReturnType<typeof font>[];
+type Size = { width: number; height: number };
 
 const THUMBNAIL_SIZE = 64;
 const ROW_ESTIMATED_HEIGHT = 84;
 const ROW_SPACING = 8;
 const OVERSCAN = 3;
+
+// タイル表示（結果一覧と同じ 2 列グリッド）
+const GRID_GAP = 8;
+const GRID_ROW_SPACING = 16;
+const CONTENT_WIDTH_RATIO = 0.94;
 
 // コンテキストメニューのプレビュー（動画のミニプレビュー）のサイズ。
 // サムネイルの縦横比に合わせて収め、分からなければ正方形にフォールバックする。
@@ -102,6 +116,43 @@ function fitPreviewSize(width: number, height: number): {
     width: Math.round(width * ratio),
     height: Math.round(height * ratio),
   };
+}
+
+// ----------------------------------------
+// サムネイルとプレビュー寸法（行・タイル共通）
+// ----------------------------------------
+
+function useLibraryThumbnail(entry: LibraryEntry, localUri: string | null) {
+  // 行は LazyVStack.ForEach でリサイクルされるため、生成したサムネイルの
+  // 寸法はどの動画のものか（sourceUri）とセットで持ち、別の行に持ち越さない。
+  const [generated, setGenerated] = useState<{
+    sourceUri: string;
+    uri: string;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const handleGenerated = useCallback(
+    (sourceUri: string, uri: string, w: number, h: number) => {
+      setGenerated({ sourceUri, uri, width: w, height: h });
+    },
+    [],
+  );
+
+  const cached = localUri ? getCachedThumbnail(localUri) : undefined;
+  const generatedForEntry =
+    generated && localUri && generated.sourceUri === localUri
+      ? generated
+      : null;
+  const posterUri =
+    cached?.uri ?? generatedForEntry?.uri ?? entry.thumbnailUrl ?? null;
+  const dims = cached ?? generatedForEntry;
+  const previewSize = useMemo(
+    () => (dims ? fitPreviewSize(dims.width, dims.height) : DEFAULT_PREVIEW_SIZE),
+    [dims],
+  );
+
+  return { posterUri, previewSize, handleGenerated };
 }
 
 // ----------------------------------------
@@ -175,17 +226,16 @@ const LibraryPreviewContent = memo(function LibraryPreviewContent({
 });
 
 // ----------------------------------------
-// 行（SwiftUI の ContextMenu）
+// 長押しコンテキストメニュー（行・タイル共通）
 // ----------------------------------------
 
-type LibraryRowProps = {
+type LibraryItemMenuProps = {
   entry: LibraryEntry;
   localUri: string | null;
+  posterUri: string | null;
+  previewSize: Size;
   previewOpen: boolean;
-  titleModifiers: Modifiers;
-  metaModifiers: Modifiers;
-  rowBackground: string;
-  onOpen: (entry: LibraryEntry) => void;
+  children: React.ReactNode;
   onShare: (entry: LibraryEntry) => void;
   onSaveToPhotos: (entry: LibraryEntry) => void;
   onDelete: (entry: LibraryEntry) => void;
@@ -193,62 +243,19 @@ type LibraryRowProps = {
   onPreviewClose: (entry: LibraryEntry) => void;
 };
 
-const LibraryRow = memo(function LibraryRow({
+function LibraryItemMenu({
   entry,
   localUri,
+  posterUri,
+  previewSize,
   previewOpen,
-  titleModifiers,
-  metaModifiers,
-  rowBackground,
-  onOpen,
+  children,
   onShare,
   onSaveToPhotos,
   onDelete,
   onPreviewOpen,
   onPreviewClose,
-}: LibraryRowProps) {
-  // 行は LazyVStack.ForEach でリサイクルされるため、生成したサムネイルの
-  // 寸法はどの動画のものか（sourceUri）とセットで持ち、別の行に持ち越さない。
-  const [generated, setGenerated] = useState<{
-    sourceUri: string;
-    uri: string;
-    width: number;
-    height: number;
-  } | null>(null);
-
-  const handleGenerated = useCallback(
-    (sourceUri: string, uri: string, w: number, h: number) => {
-      setGenerated({ sourceUri, uri, width: w, height: h });
-    },
-    [],
-  );
-
-  const meta = formatEntryMeta(entry);
-
-  const cached = localUri ? getCachedThumbnail(localUri) : undefined;
-  const generatedForEntry =
-    generated && localUri && generated.sourceUri === localUri
-      ? generated
-      : null;
-  const posterUri =
-    cached?.uri ?? generatedForEntry?.uri ?? entry.thumbnailUrl ?? null;
-  const dims = cached ?? generatedForEntry;
-  const previewSize = useMemo(
-    () => (dims ? fitPreviewSize(dims.width, dims.height) : DEFAULT_PREVIEW_SIZE),
-    [dims],
-  );
-
-  const rowModifiers = useMemo(
-    () => [
-      padding({ all: 10 }),
-      frame({ maxWidth: Infinity, alignment: "leading" }),
-      background(rowBackground, shapes.roundedRectangle({ cornerRadius: 16 })),
-      contentShape(shapes.rectangle()),
-      onTapGesture(() => onOpen(entry)),
-    ],
-    [rowBackground, onOpen, entry],
-  );
-
+}: LibraryItemMenuProps) {
   // コンテキストメニューのプレビューが開いたときだけ動画プレイヤーをマウントし、
   // 閉じたら即座にアンマウントして解放する。
   const previewModifiers = useMemo(
@@ -261,41 +268,7 @@ const LibraryRow = memo(function LibraryRow({
 
   return (
     <ContextMenu>
-      <ContextMenu.Trigger>
-        <HStack alignment="center" spacing={12} modifiers={rowModifiers}>
-          <RNHostView matchContents>
-            <View pointerEvents="none" style={styles.thumbnailClip}>
-              {entry.thumbnailUrl ? (
-                <Image
-                  source={{ uri: entry.thumbnailUrl }}
-                  style={FILL}
-                  contentFit="cover"
-                  transition={0}
-                  recyclingKey={entry.id}
-                />
-              ) : localUri ? (
-                <VideoThumbnail
-                  uri={localUri}
-                  width={THUMBNAIL_SIZE}
-                  height={THUMBNAIL_SIZE}
-                  onGenerated={handleGenerated}
-                />
-              ) : (
-                <View style={styles.thumbnailPlaceholder} />
-              )}
-            </View>
-          </RNHostView>
-
-          <VStack alignment="leading" spacing={2} modifiers={ROW_TEXT_COLUMN}>
-            <SwiftText modifiers={titleModifiers}>
-              {entry.title || "動画"}
-            </SwiftText>
-            {meta.length > 0 ? (
-              <SwiftText modifiers={metaModifiers}>{meta}</SwiftText>
-            ) : null}
-          </VStack>
-        </HStack>
-      </ContextMenu.Trigger>
+      <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
 
       <ContextMenu.Preview>
         <VStack spacing={0} modifiers={previewModifiers}>
@@ -330,16 +303,336 @@ const LibraryRow = memo(function LibraryRow({
       </ContextMenu.Items>
     </ContextMenu>
   );
+}
+
+// ----------------------------------------
+// 行（リスト表示）
+// ----------------------------------------
+
+type LibraryRowProps = {
+  entry: LibraryEntry;
+  localUri: string | null;
+  previewOpen: boolean;
+  selectionMode: boolean;
+  selected: boolean;
+  baseBackground: string;
+  highlightColor: string;
+  titleModifiers: Modifiers;
+  metaModifiers: Modifiers;
+  onPress: (entry: LibraryEntry) => void;
+  onShare: (entry: LibraryEntry) => void;
+  onSaveToPhotos: (entry: LibraryEntry) => void;
+  onDelete: (entry: LibraryEntry) => void;
+  onPreviewOpen: (entry: LibraryEntry) => void;
+  onPreviewClose: (entry: LibraryEntry) => void;
+};
+
+const LibraryRow = memo(function LibraryRow({
+  entry,
+  localUri,
+  previewOpen,
+  selectionMode,
+  selected,
+  baseBackground,
+  highlightColor,
+  titleModifiers,
+  metaModifiers,
+  onPress,
+  onShare,
+  onSaveToPhotos,
+  onDelete,
+  onPreviewOpen,
+  onPreviewClose,
+}: LibraryRowProps) {
+  const { posterUri, previewSize, handleGenerated } = useLibraryThumbnail(
+    entry,
+    localUri,
+  );
+  const meta = formatEntryMeta(entry);
+
+  const rowModifiers = useMemo(
+    () => [
+      padding({ all: 10 }),
+      frame({ maxWidth: Infinity, alignment: "leading" }),
+      background(
+        selectionMode && selected ? highlightColor : baseBackground,
+        shapes.roundedRectangle({ cornerRadius: 16 }),
+      ),
+      contentShape(shapes.rectangle()),
+      onTapGesture(() => onPress(entry)),
+    ],
+    [
+      baseBackground,
+      highlightColor,
+      selectionMode,
+      selected,
+      onPress,
+      entry,
+    ],
+  );
+
+  const content = (
+    <HStack alignment="center" spacing={12} modifiers={rowModifiers}>
+      <RNHostView matchContents>
+        <View pointerEvents="none" style={styles.thumbnailClip}>
+          {entry.thumbnailUrl ? (
+            <Image
+              source={{ uri: entry.thumbnailUrl }}
+              style={FILL}
+              contentFit="cover"
+              transition={0}
+              recyclingKey={entry.id}
+            />
+          ) : localUri ? (
+            <VideoThumbnail
+              uri={localUri}
+              width={THUMBNAIL_SIZE}
+              height={THUMBNAIL_SIZE}
+              onGenerated={handleGenerated}
+            />
+          ) : (
+            <View style={styles.thumbnailPlaceholder} />
+          )}
+          {selectionMode ? <SelectionBadge selected={selected} size={20} /> : null}
+        </View>
+      </RNHostView>
+
+      <VStack alignment="leading" spacing={2} modifiers={ROW_TEXT_COLUMN}>
+        <SwiftText modifiers={titleModifiers}>
+          {entry.title || "動画"}
+        </SwiftText>
+        {meta.length > 0 ? (
+          <SwiftText modifiers={metaModifiers}>{meta}</SwiftText>
+        ) : null}
+      </VStack>
+    </HStack>
+  );
+
+  // 複数選択モード中はタップで選択をトグルするため、長押しメニューは出さない。
+  if (selectionMode) return content;
+
+  return (
+    <LibraryItemMenu
+      entry={entry}
+      localUri={localUri}
+      posterUri={posterUri}
+      previewSize={previewSize}
+      previewOpen={previewOpen}
+      onShare={onShare}
+      onSaveToPhotos={onSaveToPhotos}
+      onDelete={onDelete}
+      onPreviewOpen={onPreviewOpen}
+      onPreviewClose={onPreviewClose}
+    >
+      {content}
+    </LibraryItemMenu>
+  );
+});
+
+// ----------------------------------------
+// タイル（タイル表示）
+// ----------------------------------------
+
+type LibraryTileProps = {
+  entry: LibraryEntry;
+  localUri: string | null;
+  previewOpen: boolean;
+  selectionMode: boolean;
+  selected: boolean;
+  highlightColor: string;
+  tileSize: Size;
+  titleModifiers: Modifiers;
+  metaModifiers: Modifiers;
+  onPress: (entry: LibraryEntry) => void;
+  onShare: (entry: LibraryEntry) => void;
+  onSaveToPhotos: (entry: LibraryEntry) => void;
+  onDelete: (entry: LibraryEntry) => void;
+  onPreviewOpen: (entry: LibraryEntry) => void;
+  onPreviewClose: (entry: LibraryEntry) => void;
+};
+
+const LibraryTile = memo(function LibraryTile({
+  entry,
+  localUri,
+  previewOpen,
+  selectionMode,
+  selected,
+  highlightColor,
+  tileSize,
+  titleModifiers,
+  metaModifiers,
+  onPress,
+  onShare,
+  onSaveToPhotos,
+  onDelete,
+  onPreviewOpen,
+  onPreviewClose,
+}: LibraryTileProps) {
+  const { posterUri, previewSize, handleGenerated } = useLibraryThumbnail(
+    entry,
+    localUri,
+  );
+  const meta = formatEntryMeta(entry);
+
+  const tileModifiers = useMemo(
+    () => [
+      frame({ width: tileSize.width, alignment: "leading" }),
+      ...(selectionMode && selected
+        ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 18 }))]
+        : []),
+      contentShape(shapes.rectangle()),
+      onTapGesture(() => onPress(entry)),
+    ],
+    [tileSize.width, entry, onPress, selectionMode, selected, highlightColor],
+  );
+
+  const content = (
+    <VStack alignment="leading" spacing={6} modifiers={tileModifiers}>
+      <RNHostView matchContents>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.tileThumbClip,
+            { width: tileSize.width, height: tileSize.height },
+          ]}
+        >
+          {entry.thumbnailUrl ? (
+            <Image
+              source={{ uri: entry.thumbnailUrl }}
+              style={FILL}
+              contentFit="cover"
+              transition={0}
+              recyclingKey={entry.id}
+            />
+          ) : localUri ? (
+            <VideoThumbnail
+              uri={localUri}
+              width={tileSize.width}
+              height={tileSize.height}
+              onGenerated={handleGenerated}
+            />
+          ) : (
+            <View
+              style={[
+                styles.thumbnailPlaceholder,
+                { width: tileSize.width, height: tileSize.height },
+              ]}
+            />
+          )}
+          {selectionMode ? <SelectionBadge selected={selected} size={26} /> : null}
+        </View>
+      </RNHostView>
+
+      <SwiftText modifiers={titleModifiers}>{entry.title || "動画"}</SwiftText>
+      {meta.length > 0 ? (
+        <SwiftText modifiers={metaModifiers}>{meta}</SwiftText>
+      ) : null}
+    </VStack>
+  );
+
+  if (selectionMode) return content;
+
+  return (
+    <LibraryItemMenu
+      entry={entry}
+      localUri={localUri}
+      posterUri={posterUri}
+      previewSize={previewSize}
+      previewOpen={previewOpen}
+      onShare={onShare}
+      onSaveToPhotos={onSaveToPhotos}
+      onDelete={onDelete}
+      onPreviewOpen={onPreviewOpen}
+      onPreviewClose={onPreviewClose}
+    >
+      {content}
+    </LibraryItemMenu>
+  );
 });
 
 // ----------------------------------------
 // 一覧（results-list と同じ SwiftUI の Host + LazyVStack）
 // ----------------------------------------
 
+type Entry = { key: string; entry: LibraryEntry };
+type GridRow = { key: string; entries: Entry[] };
+
+const entryKeyExtractor = (e: Entry) => e.key;
+const gridRowKeyExtractor = (row: GridRow) => row.key;
+
+type GridRowProps = {
+  entries: Entry[];
+  tileSize: Size;
+  previewEntryId: string | null;
+  selectionMode: boolean;
+  selectedIds: ReadonlySet<string>;
+  highlightColor: string;
+  titleModifiers: Modifiers;
+  metaModifiers: Modifiers;
+  onPress: (entry: LibraryEntry) => void;
+  onShare: (entry: LibraryEntry) => void;
+  onSaveToPhotos: (entry: LibraryEntry) => void;
+  onDelete: (entry: LibraryEntry) => void;
+  onPreviewOpen: (entry: LibraryEntry) => void;
+  onPreviewClose: (entry: LibraryEntry) => void;
+};
+
+const LibraryGridRow = memo(function LibraryGridRow({
+  entries,
+  tileSize,
+  previewEntryId,
+  selectionMode,
+  selectedIds,
+  highlightColor,
+  titleModifiers,
+  metaModifiers,
+  onPress,
+  onShare,
+  onSaveToPhotos,
+  onDelete,
+  onPreviewOpen,
+  onPreviewClose,
+}: GridRowProps) {
+  const spacerModifiers = useMemo(
+    () => [frame({ width: tileSize.width })],
+    [tileSize.width],
+  );
+
+  return (
+    <HStack alignment="top" spacing={GRID_GAP}>
+      {entries.map(({ key, entry }) => (
+        <LibraryTile
+          key={key}
+          entry={entry}
+          localUri={resolveLibraryEntryUri(entry)}
+          previewOpen={previewEntryId === entry.id}
+          selectionMode={selectionMode}
+          selected={selectionMode && selectedIds.has(entry.id)}
+          highlightColor={highlightColor}
+          tileSize={tileSize}
+          titleModifiers={titleModifiers}
+          metaModifiers={metaModifiers}
+          onPress={onPress}
+          onShare={onShare}
+          onSaveToPhotos={onSaveToPhotos}
+          onDelete={onDelete}
+          onPreviewOpen={onPreviewOpen}
+          onPreviewClose={onPreviewClose}
+        />
+      ))}
+      {entries.length === 1 && <Spacer modifiers={spacerModifiers} />}
+    </HStack>
+  );
+});
+
 export type LibraryListProps = {
   entries: LibraryEntry[];
   bottomInset: number;
+  viewMode: ViewMode;
+  selectionMode: boolean;
+  selectedIds: ReadonlySet<string>;
   onOpen: (entry: LibraryEntry) => void;
+  onToggleSelect: (entry: LibraryEntry) => void;
   onShare: (entry: LibraryEntry) => void;
   onSaveToPhotos: (entry: LibraryEntry) => void;
   onDelete: (entry: LibraryEntry) => void;
@@ -348,13 +641,18 @@ export type LibraryListProps = {
 export function LibraryList({
   entries,
   bottomInset,
+  viewMode,
+  selectionMode,
+  selectedIds,
   onOpen,
+  onToggleSelect,
   onShare,
   onSaveToPhotos,
   onDelete,
 }: LibraryListProps) {
   const theme = useTheme();
   const colorScheme = useColorScheme();
+  const { width: windowWidth } = useWindowDimensions();
 
   // どの行のプレビューが開いているか。行はリサイクルされるため、行内の
   // useState ではなく一覧側で持つ。
@@ -377,6 +675,19 @@ export function LibraryList({
       onOpen(entry);
     },
     [closePreview, onOpen],
+  );
+
+  // 選択モード中のタップは再生ではなく選択トグル
+  const handlePress = useCallback(
+    (entry: LibraryEntry) => {
+      if (selectionMode) {
+        closePreview();
+        onToggleSelect(entry);
+      } else {
+        handleOpen(entry);
+      }
+    },
+    [closePreview, handleOpen, onToggleSelect, selectionMode],
   );
 
   const handleShare = useCallback(
@@ -421,7 +732,42 @@ export function LibraryList({
     [theme.textSecondary],
   );
 
-  const keyExtractor = useCallback((entry: LibraryEntry) => entry.id, []);
+  const tileTitleModifiers = useMemo<Modifiers>(
+    () => [
+      font({ size: 14, weight: "medium" }),
+      foregroundStyle(theme.text),
+      lineLimit(2),
+    ],
+    [theme.text],
+  );
+
+  const tileMetaModifiers = useMemo<Modifiers>(
+    () => [
+      font({ size: 12, weight: "medium" }),
+      foregroundStyle(theme.textSecondary),
+      lineLimit(1),
+    ],
+    [theme.textSecondary],
+  );
+
+  const decoratedEntries = useMemo<Entry[]>(
+    () => entries.map((entry) => ({ key: entry.id, entry })),
+    [entries],
+  );
+
+  const tileSize = useMemo<Size>(() => {
+    const width = Math.floor((windowWidth * CONTENT_WIDTH_RATIO - GRID_GAP) / 2);
+    return { width, height: Math.round((width * 9) / 16) };
+  }, [windowWidth]);
+
+  const gridRows = useMemo<GridRow[]>(() => {
+    const rows: GridRow[] = [];
+    for (let i = 0; i < decoratedEntries.length; i += 2) {
+      const pair = decoratedEntries.slice(i, i + 2);
+      rows.push({ key: pair.map((e) => e.key).join("|"), entries: pair });
+    }
+    return rows;
+  }, [decoratedEntries]);
 
   const lazyStackModifiers = useMemo(
     () => [padding({ top: 8, bottom: bottomInset })],
@@ -429,15 +775,18 @@ export function LibraryList({
   );
 
   const renderRow = useCallback(
-    ({ item }: { item: LibraryEntry }) => (
+    ({ item }: { item: Entry }) => (
       <LibraryRow
-        entry={item}
-        localUri={resolveLibraryEntryUri(item)}
-        previewOpen={previewEntryId === item.id}
+        entry={item.entry}
+        localUri={resolveLibraryEntryUri(item.entry)}
+        previewOpen={previewEntryId === item.entry.id}
+        selectionMode={selectionMode}
+        selected={selectionMode && selectedIds.has(item.entry.id)}
+        baseBackground={theme.backgroundElement}
+        highlightColor={theme.backgroundSelected}
         titleModifiers={titleModifiers}
         metaModifiers={metaModifiers}
-        rowBackground={theme.backgroundElement}
-        onOpen={handleOpen}
+        onPress={handlePress}
         onShare={handleShare}
         onSaveToPhotos={handleSaveToPhotos}
         onDelete={handleDelete}
@@ -447,10 +796,49 @@ export function LibraryList({
     ),
     [
       previewEntryId,
+      selectionMode,
+      selectedIds,
+      theme.backgroundElement,
+      theme.backgroundSelected,
       titleModifiers,
       metaModifiers,
-      theme.backgroundElement,
-      handleOpen,
+      handlePress,
+      handleShare,
+      handleSaveToPhotos,
+      handleDelete,
+      handlePreviewOpen,
+      handlePreviewClose,
+    ],
+  );
+
+  const renderGridRow = useCallback(
+    ({ item }: { item: GridRow }) => (
+      <LibraryGridRow
+        entries={item.entries}
+        tileSize={tileSize}
+        previewEntryId={previewEntryId}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        highlightColor={theme.backgroundSelected}
+        titleModifiers={tileTitleModifiers}
+        metaModifiers={tileMetaModifiers}
+        onPress={handlePress}
+        onShare={handleShare}
+        onSaveToPhotos={handleSaveToPhotos}
+        onDelete={handleDelete}
+        onPreviewOpen={handlePreviewOpen}
+        onPreviewClose={handlePreviewClose}
+      />
+    ),
+    [
+      tileSize,
+      previewEntryId,
+      selectionMode,
+      selectedIds,
+      theme.backgroundSelected,
+      tileTitleModifiers,
+      tileMetaModifiers,
+      handlePress,
       handleShare,
       handleSaveToPhotos,
       handleDelete,
@@ -469,17 +857,30 @@ export function LibraryList({
           <ScrollView showsIndicators={false} modifiers={SCROLL_MODIFIERS}>
             <LazyVStack
               alignment="leading"
-              spacing={ROW_SPACING}
+              spacing={viewMode === "grid" ? GRID_ROW_SPACING : ROW_SPACING}
               modifiers={lazyStackModifiers}
             >
-              <LazyVStack.ForEach
-                data={entries}
-                keyExtractor={keyExtractor}
-                estimatedItemSize={ROW_ESTIMATED_HEIGHT}
-                overscanCount={OVERSCAN}
-              >
-                {renderRow}
-              </LazyVStack.ForEach>
+              {viewMode === "grid" ? (
+                <LazyVStack.ForEach
+                  key="grid"
+                  data={gridRows}
+                  keyExtractor={gridRowKeyExtractor}
+                  estimatedItemSize={tileSize.height + 60}
+                  overscanCount={OVERSCAN}
+                >
+                  {renderGridRow}
+                </LazyVStack.ForEach>
+              ) : (
+                <LazyVStack.ForEach
+                  key="list"
+                  data={decoratedEntries}
+                  keyExtractor={entryKeyExtractor}
+                  estimatedItemSize={ROW_ESTIMATED_HEIGHT}
+                  overscanCount={OVERSCAN}
+                >
+                  {renderRow}
+                </LazyVStack.ForEach>
+              )}
             </LazyVStack>
           </ScrollView>
         </VStack>
@@ -493,6 +894,11 @@ const styles = StyleSheet.create({
     width: THUMBNAIL_SIZE,
     height: THUMBNAIL_SIZE,
     borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
+  },
+  tileThumbClip: {
+    borderRadius: 14,
     overflow: "hidden",
     backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
   },
