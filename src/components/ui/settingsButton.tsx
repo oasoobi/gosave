@@ -6,11 +6,13 @@ import {
   HStack,
   Image,
   Label,
+  LabeledContent,
   Link,
   NavigationDestination,
   NavigationLink,
   NavigationStack,
   Picker,
+  ProgressView,
   Section,
   Spacer,
   Text,
@@ -19,6 +21,8 @@ import {
 import {
   buttonBorderShape,
   buttonStyle,
+  controlSize,
+  disabled,
   font,
   foregroundStyle,
   labelsHidden,
@@ -32,10 +36,12 @@ import {
   tag,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
-import { PlatformColor } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, PlatformColor } from 'react-native';
 
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
+import { clearAllCaches, getCacheStats, type CacheStats } from '@/lib/cache';
+import { formatCacheStats } from '@/lib/cache-rules';
 import Constants from 'expo-constants';
 
 const { version, extra } = Constants.expoConfig ?? {};
@@ -45,7 +51,126 @@ const options = ['アプリ内ライブラリ', '写真アプリ', 'クラウド
 export function SettingsButton() {
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
-  const { maxConcurrentDownloads, setMaxConcurrentDownloads } = useDownloadQueue();
+  const { maxConcurrentDownloads, setMaxConcurrentDownloads, queue } = useDownloadQueue();
+  const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
+  const [cacheLoading, setCacheLoading] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const statsRequestRef = useRef(0);
+  const clearingRef = useRef(false);
+  const hasActiveDownloads = queue.some(
+    item => item.status === 'downloading' || item.status === 'queued',
+  );
+  const hasActiveDownloadsRef = useRef(hasActiveDownloads);
+
+  useEffect(() => {
+    hasActiveDownloadsRef.current = hasActiveDownloads;
+  }, [hasActiveDownloads]);
+
+  const refreshCacheStats = useCallback(async () => {
+    const requestId = ++statsRequestRef.current;
+    setCacheLoading(true);
+    try {
+      const stats = await getCacheStats();
+      if (statsRequestRef.current === requestId) {
+        setCacheStats(stats);
+      }
+    } catch (error) {
+      console.warn('Failed to measure cache size:', error);
+      if (statsRequestRef.current === requestId) {
+        setCacheStats(null);
+      }
+    } finally {
+      if (statsRequestRef.current === requestId) {
+        setCacheLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isPresented) {
+      void refreshCacheStats();
+    }
+  }, [isPresented, refreshCacheStats]);
+
+  const runClearCache = useCallback(async () => {
+    if (clearingRef.current) return;
+    if (hasActiveDownloadsRef.current) {
+      Alert.alert(
+        'キャッシュを削除できません',
+        'ダウンロードや保存の処理が完了してからもう一度お試しください。',
+      );
+      return;
+    }
+
+    clearingRef.current = true;
+    setClearingCache(true);
+    try {
+      const result = await clearAllCaches();
+      // clearAllCaches は削除後に再計測した結果を返す
+      setCacheStats(result.remaining);
+
+      const summary = formatCacheStats({
+        bytes: result.freedBytes,
+        entries: result.removedFiles,
+      });
+
+      if (result.failedFiles > 0) {
+        Alert.alert(
+          'キャッシュを削除しました',
+          `${summary}を削除しました。${result.failedFiles}件は削除できませんでした。`,
+        );
+      } else if (result.freedBytes <= 0 && result.removedFiles <= 0) {
+        Alert.alert('キャッシュを削除しました', '削除できるキャッシュはありませんでした。');
+      } else {
+        Alert.alert('キャッシュを削除しました', `${summary}を削除しました。`);
+      }
+    } catch (error) {
+      console.error('Cache cleanup failed:', error);
+      Alert.alert('削除失敗', 'キャッシュを削除できませんでした。');
+      await refreshCacheStats();
+    } finally {
+      clearingRef.current = false;
+      setClearingCache(false);
+    }
+  }, [refreshCacheStats]);
+
+  const handleClearCache = () => {
+    if (cacheLoading || clearingCache || clearingRef.current) return;
+
+    if (hasActiveDownloadsRef.current) {
+      Alert.alert(
+        'キャッシュを削除できません',
+        'ダウンロードや保存の処理が完了してからもう一度お試しください。',
+      );
+      return;
+    }
+
+    const detail = cacheStats
+      ? `${formatCacheStats(cacheStats)}のキャッシュを削除します。`
+      : 'キャッシュを削除します。';
+
+    Alert.alert(
+      'キャッシュを削除しますか？',
+      `${detail}写真アプリに保存済みの動画や画像、アプリの設定は削除されません。`,
+      [
+        { text: 'キャンセル', style: 'cancel' },
+        {
+          text: '削除',
+          style: 'destructive',
+          onPress: () => {
+            void runClearCache();
+          },
+        },
+      ],
+    );
+  };
+
+  const isClearDisabled =
+    cacheLoading ||
+    clearingCache ||
+    hasActiveDownloads ||
+    cacheStats === null ||
+    (cacheStats.bytes === 0 && cacheStats.entries === 0);
 
   const open = () => {
     setDetent('medium');
@@ -110,6 +235,45 @@ export function SettingsButton() {
                       </Text>
                     ))}
                   </Picker>
+                </Section>
+                <Section
+                  title="ストレージ"
+                  footer={
+                    <Text>
+                      {hasActiveDownloads
+                        ? 'ダウンロード中はキャッシュを削除できません。完了してからもう一度お試しください。'
+                        : '写真アプリに保存済みのデータや設定は削除されません。'}
+                    </Text>
+                  }
+                >
+                  <LabeledContent label="キャッシュ">
+                    {cacheLoading ? (
+                      <HStack spacing={6}>
+                        <ProgressView modifiers={[controlSize('small')]} />
+                        <Text
+                          modifiers={[
+                            foregroundStyle(PlatformColor('secondaryLabel')),
+                          ]}
+                        >
+                          計測中…
+                        </Text>
+                      </HStack>
+                    ) : (
+                      <Text
+                        modifiers={[
+                          foregroundStyle(PlatformColor('secondaryLabel')),
+                        ]}
+                      >
+                        {cacheStats ? formatCacheStats(cacheStats) : '計測できません'}
+                      </Text>
+                    )}
+                  </LabeledContent>
+                  <Button
+                    label={clearingCache ? '削除中…' : 'キャッシュを削除'}
+                    role="destructive"
+                    onPress={handleClearCache}
+                    modifiers={[disabled(isClearDisabled)]}
+                  />
                 </Section>
                 <Section>
                   <NavigationLink value="about-the-app">

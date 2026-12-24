@@ -5,13 +5,19 @@ import { Alert } from "react-native";
 
 const SUPPORTED_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif"];
 
-async function getImageFile(uri?: string | null) {
+type ResolvedImageFile = {
+  file: File;
+  /** Caches に新規ダウンロードした一時ファイルなら true（元の file:// は消さない） */
+  temporary: boolean;
+};
+
+async function getImageFile(uri?: string | null): Promise<ResolvedImageFile> {
   if (!uri) {
     throw new Error("Image URI is undefined");
   }
 
   if (uri.startsWith("file://")) {
-    return new File(uri);
+    return { file: new File(uri), temporary: false };
   }
 
   const pathname = new URL(uri).pathname;
@@ -21,10 +27,22 @@ async function getImageFile(uri?: string | null) {
     ? extension!
     : "jpg";
 
-  return File.downloadFileAsync(
+  const file = await File.downloadFileAsync(
     uri,
     new File(Paths.cache, `gosave-${Date.now()}.${ext}`)
   );
+
+  return { file, temporary: true };
+}
+
+async function deleteTemporaryImage(file: File | undefined, temporary: boolean) {
+  if (!file || !temporary) return;
+
+  try {
+    if (file.exists) file.delete();
+  } catch (error) {
+    console.warn("Image temp file cleanup failed:", error);
+  }
 }
 
 export async function saveImage(uri?: string | null) {
@@ -33,8 +51,14 @@ export async function saveImage(uri?: string | null) {
     return;
   }
 
+  let file: File | undefined;
+  let temporary = false;
+
   try {
-    const file = await getImageFile(uri);
+    const resolved = await getImageFile(uri);
+    file = resolved.file;
+    temporary = resolved.temporary;
+
     const permission = await requestPermissionsAsync();
 
     if (permission.status !== "granted") {
@@ -47,6 +71,8 @@ export async function saveImage(uri?: string | null) {
   } catch (error) {
     console.error(error);
     Alert.alert("保存失敗", "画像を保存できませんでした。");
+  } finally {
+    await deleteTemporaryImage(file, temporary);
   }
 }
 
@@ -56,8 +82,13 @@ export async function shareImage(uri?: string | null) {
     return;
   }
 
+  let file: File | undefined;
+  let temporary = false;
+
   try {
-    const file = await getImageFile(uri);
+    const resolved = await getImageFile(uri);
+    file = resolved.file;
+    temporary = resolved.temporary;
 
     if (!(await Sharing.isAvailableAsync())) return;
 
@@ -68,5 +99,7 @@ export async function shareImage(uri?: string | null) {
   } catch (error) {
     console.error(error);
     Alert.alert("共有失敗", "画像を共有できませんでした。");
+  } finally {
+    await deleteTemporaryImage(file, temporary);
   }
 }

@@ -569,10 +569,6 @@ export function downloadMedia(
       return asset;
 
     } catch (error) {
-      if (outputFile?.exists) {
-        outputFile.delete();
-      }
-
       if (
         cancelled ||
         abortController.signal.aborted
@@ -581,6 +577,25 @@ export function downloadMedia(
       }
 
       throw error;
+    } finally {
+      // 写真ライブラリへの保存が完了した後は、Caches に置いた作業用ファイルを
+      // 成功・失敗・キャンセルのいずれでも残さない。
+      if (outputFile) {
+        try {
+          if (outputFile.exists) {
+            outputFile.delete();
+          }
+        } catch (cleanupError) {
+          console.warn("[Download] Failed to delete temporary file:", cleanupError);
+          callbacks.onLog?.(
+            `[Download] temporary file cleanup failed: ${
+              cleanupError instanceof Error
+                ? cleanupError.message
+                : String(cleanupError)
+            }`
+          );
+        }
+      }
     }
   })();
 

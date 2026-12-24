@@ -1064,6 +1064,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     }
 
     setSharing(true);
+    let dest: File | undefined;
     try {
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert("共有できません", "この端末では共有を利用できません。");
@@ -1075,7 +1076,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
         currentItem.title,
       );
       const ext = getShareVideoExtension(currentItem.mediaUrl, currentItem.title);
-      const dest = new File(Paths.cache, filename);
+      dest = new File(Paths.cache, filename);
       if (dest.exists) dest.delete();
 
       const file = await File.downloadFileAsync(currentItem.mediaUrl, dest, {
@@ -1093,6 +1094,14 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
         error instanceof Error ? error.message : "ファイルを共有できませんでした。",
       );
     } finally {
+      // 共有シートが閉じた後は、Caches に落とした共有用動画を残さない。
+      if (dest) {
+        try {
+          if (dest.exists) dest.delete();
+        } catch (cleanupError) {
+          console.warn("Share temp file cleanup failed:", cleanupError);
+        }
+      }
       setSharing(false);
     }
   };

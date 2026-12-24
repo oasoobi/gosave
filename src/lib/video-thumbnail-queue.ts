@@ -27,6 +27,14 @@ export function getCachedThumbnail(uri: string): ThumbnailResult | undefined {
   return cache.get(uri);
 }
 
+/**
+ * インメモリのサムネイルキャッシュを空にする。
+ * キャッシュディレクトリ内のサムネイルファイルを削除した後に呼ぶ。
+ */
+export function clearThumbnailMemoryCache(): void {
+  cache.clear();
+}
+
 function waitForReady(player: VideoPlayer, timeoutMs: number): Promise<void> {
   if (player.status === "readyToPlay") return Promise.resolve();
   if (player.status === "error") {
