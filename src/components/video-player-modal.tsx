@@ -1254,7 +1254,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
                 glassEffectStyle="regular"
                 isInteractive
                 colorScheme="dark"
-                className="h-12 w-24 rounded-3xl"
+                // ライブラリの動画（ローカルファイル）はダウンロードボタンを出さないため、
+                // 共有ボタン1個ぶんの正方形（他ボタンと同じ w-12）に縮める
+                className={`h-12 ${isLocalItem ? "w-12" : "w-24"} rounded-3xl`}
               >
                 <View className="flex-1 flex-row">
                   {!isLocalItem && (
