@@ -3,6 +3,7 @@ import { downloadMedia, DownloadProgress, DownloadHandle } from "@/engine/downlo
 import type { ScrapedItem } from "@/engine/types";
 import { retainDownloadSize } from "@/lib/download-size";
 import { useSettings } from "@/contexts/SettingsContext";
+import type { SaveDestination } from "@/lib/app-settings-rules";
 
 // キューの各アイテム型
 import type { DownloadQuality } from "@/engine/download";
@@ -10,6 +11,10 @@ export type QueueItem = {
   id: string;
   item: ScrapedItem;
   quality?: DownloadQuality;
+  /** キューに投入した時点の保存先（DL 中に設定が変わっても投入時の保存先で完結させる） */
+  destination: SaveDestination;
+  /** 保存が完了した保存先 */
+  savedTo?: SaveDestination;
   status: "downloading" | "completed" | "failed" | "cancelled" | "queued";
   progress: DownloadProgress | null;
   error?: string;
@@ -29,10 +34,10 @@ const DownloadQueueContext = createContext<DownloadQueueContextType | undefined>
 
 export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  // 同時ダウンロード数は設定として永続化する（SettingsContext）。
-  const { maxConcurrentDownloads, setMaxConcurrentDownloads } = useSettings();
+  // 同時ダウンロード数・保存先は設定として永続化する（SettingsContext）。
+  const { maxConcurrentDownloads, setMaxConcurrentDownloads, saveDestination } = useSettings();
 
-  // キューに追加
+  // キューに追加（保存先はこの時点の設定をスナップショットする）
   const addDownload = useCallback((item: ScrapedItem, quality?: DownloadQuality) => {
     setQueue(q => [
       ...q,
@@ -40,11 +45,12 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
         id: `${item.mediaUrl}_${Date.now()}`,
         item,
         quality,
+        destination: saveDestination,
         status: "queued",
         progress: null,
       }
     ]);
-  }, []);
+  }, [saveDestination]);
 
   // ダウンロード処理（最大maxConcurrentDownloads件まで並列実行）
   useEffect(() => {
@@ -66,16 +72,16 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
             q.id === next.id ? { ...q, progress: retainDownloadSize(q.progress, progress) } : q
           ));
         }
-      }, next.quality);
+      }, next.quality, next.destination);
 
       setQueue(qs => qs.map(q =>
         q.id === next.id ? { ...q, handle } : q
       ));
 
       handle.promise
-        .then(() => {
+        .then((saved) => {
           setQueue(qs => qs.map(q =>
-            q.id === next.id ? { ...q, status: "completed" } : q
+            q.id === next.id ? { ...q, status: "completed", savedTo: saved.destination } : q
           ));
         })
         .catch((err) => {

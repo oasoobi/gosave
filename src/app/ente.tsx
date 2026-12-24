@@ -1,180 +1,356 @@
 import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
-import { Platform, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import * as Sharing from 'expo-sharing';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ExternalLink } from '@/components/external-link';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Collapsible } from '@/components/ui/collapsible';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { VideoPlayerModal } from '@/components/video-player-modal';
+import { VideoThumbnail } from '@/components/video-thumbnail';
+import { BottomTabInset, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  loadLibraryEntries,
+  removeLibraryEntry,
+  resolveLibraryEntryUri,
+  saveLibraryEntryToPhotos,
+} from '@/lib/app-library';
+import {
+  formatLibrarySummary,
+  libraryEntryToPlayableItem,
+  type LibraryEntry,
+} from '@/lib/app-library-rules';
+import { formatBytes } from '@/lib/download-size';
+import { getShareVideoExtension } from '@/lib/share-filename';
 
-export default function TabTwoScreen() {
+const THUMBNAIL_SIZE = 64;
+
+function formatEntryMeta(entry: LibraryEntry): string {
+  const parts: string[] = [];
+
+  if (entry.qualityLabel) parts.push(entry.qualityLabel);
+
+  const size = formatBytes(entry.size);
+  if (size) parts.push(size);
+
+  if (Number.isFinite(entry.createdAt) && entry.createdAt > 0) {
+    const date = new Date(entry.createdAt);
+    parts.push(
+      `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`,
+    );
+  }
+
+  return parts.join(' ・ ');
+}
+
+export default function LibraryScreen() {
   const safeAreaInsets = useSafeAreaInsets();
-  const insets = {
-    ...safeAreaInsets,
-    bottom: safeAreaInsets.bottom + BottomTabInset + Spacing.three,
-  };
+  const bottomInset =
+    safeAreaInsets.bottom + BottomTabInset + Spacing.three;
   const theme = useTheme();
 
-  const contentPlatformStyle = Platform.select({
-    android: {
-      paddingTop: insets.top,
-      paddingLeft: insets.left,
-      paddingRight: insets.right,
-      paddingBottom: insets.bottom,
+  const [entries, setEntries] = useState<LibraryEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const loadRequestRef = useRef(0);
+
+  const reload = useCallback(async () => {
+    const requestId = ++loadRequestRef.current;
+
+    try {
+      const loaded = await loadLibraryEntries();
+      if (requestId !== loadRequestRef.current) return;
+      setEntries(loaded);
+      setError(null);
+    } catch (e) {
+      if (requestId !== loadRequestRef.current) return;
+      console.error('Failed to load library:', e);
+      setError('ライブラリを読み込めませんでした。');
+    } finally {
+      if (requestId === loadRequestRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  // 画面に戻るたび（ダウンロード完了直後など）に最新の一覧を読み直す
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+
+  const playableItems = useMemo(
+    () =>
+      entries.flatMap((entry) => {
+        const uri = resolveLibraryEntryUri(entry);
+        return uri ? [libraryEntryToPlayableItem(entry, uri)] : [];
+      }),
+    [entries],
+  );
+
+  const handleOpen = useCallback(
+    (entry: LibraryEntry) => {
+      const index = playableItems.findIndex((item) => item.id === entry.id);
+      if (index < 0) {
+        Alert.alert('再生できません', '動画ファイルが見つかりません。');
+        void reload();
+        return;
+      }
+      setSelectedIndex(index);
     },
-    web: {
-      paddingTop: Spacing.six,
-      paddingBottom: Spacing.four,
+    [playableItems, reload],
+  );
+
+  const handleClosePlayer = useCallback(() => {
+    setSelectedIndex(null);
+    void reload();
+  }, [reload]);
+
+  const handleShare = useCallback(async (entry: LibraryEntry) => {
+    const uri = resolveLibraryEntryUri(entry);
+    if (!uri) {
+      Alert.alert('共有できません', '動画ファイルが見つかりません。');
+      return;
+    }
+
+    try {
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert('共有できません', 'この端末では共有を利用できません。');
+        return;
+      }
+
+      const ext = getShareVideoExtension(uri, entry.title);
+
+      await Sharing.shareAsync(uri, {
+        mimeType: ext === 'mov' ? 'video/quicktime' : 'video/mp4',
+        UTI:
+          ext === 'mov'
+            ? 'com.apple.quicktime-movie'
+            : 'public.mpeg-4',
+        dialogTitle: entry.title,
+      });
+    } catch (e) {
+      console.error('Share failed:', e);
+      Alert.alert(
+        '共有失敗',
+        e instanceof Error ? e.message : 'ファイルを共有できませんでした。',
+      );
+    }
+  }, []);
+
+  const handleSaveToPhotos = useCallback(async (entry: LibraryEntry) => {
+    try {
+      await saveLibraryEntryToPhotos(entry);
+      Alert.alert('保存完了', '写真アプリに保存しました。');
+    } catch (e) {
+      console.error('Save to photos failed:', e);
+      Alert.alert(
+        '保存できませんでした',
+        e instanceof Error ? e.message : '写真アプリに保存できませんでした。',
+      );
+    }
+  }, []);
+
+  const handleDelete = useCallback(
+    (entry: LibraryEntry) => {
+      Alert.alert(
+        '動画を削除しますか？',
+        `「${entry.title || '動画'}」をライブラリから削除します。この操作は取り消せません。`,
+        [
+          { text: 'キャンセル', style: 'cancel' },
+          {
+            text: '削除',
+            style: 'destructive',
+            onPress: () => {
+              void (async () => {
+                try {
+                  await removeLibraryEntry(entry.id);
+                  await reload();
+                } catch (e) {
+                  console.error('Delete library entry failed:', e);
+                  Alert.alert(
+                    '削除できませんでした',
+                    '動画を削除できませんでした。',
+                  );
+                }
+              })();
+            },
+          },
+        ],
+      );
     },
-  });
+    [reload],
+  );
+
+  const showActions = useCallback(
+    (entry: LibraryEntry) => {
+      Alert.alert(entry.title || '動画', '操作を選択してください', [
+        { text: '共有', onPress: () => void handleShare(entry) },
+        {
+          text: '写真アプリに保存',
+          onPress: () => void handleSaveToPhotos(entry),
+        },
+        { text: '削除', style: 'destructive', onPress: () => handleDelete(entry) },
+        { text: 'キャンセル', style: 'cancel' },
+      ]);
+    },
+    [handleShare, handleSaveToPhotos, handleDelete],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<LibraryEntry>) => {
+      const localUri = resolveLibraryEntryUri(item);
+      const meta = formatEntryMeta(item);
+
+      return (
+        <Pressable
+          onPress={() => handleOpen(item)}
+          onLongPress={() => showActions(item)}
+          delayLongPress={350}
+          style={({ pressed }) => [
+            styles.row,
+            { backgroundColor: theme.backgroundElement },
+            pressed && styles.pressed,
+          ]}
+        >
+          {item.thumbnailUrl ? (
+            <Image
+              source={{ uri: item.thumbnailUrl }}
+              style={styles.thumbnail}
+              contentFit="cover"
+              transition={0}
+              recyclingKey={item.id}
+            />
+          ) : localUri ? (
+            <VideoThumbnail
+              uri={localUri}
+              width={THUMBNAIL_SIZE}
+              height={THUMBNAIL_SIZE}
+            />
+          ) : (
+            <View style={[styles.thumbnail, styles.thumbnailPlaceholder]} />
+          )}
+
+          <View style={styles.rowText}>
+            <ThemedText numberOfLines={2} style={styles.rowTitle}>
+              {item.title || '動画'}
+            </ThemedText>
+            {meta.length > 0 && (
+              <ThemedText
+                type="small"
+                themeColor="textSecondary"
+                numberOfLines={1}
+              >
+                {meta}
+              </ThemedText>
+            )}
+          </View>
+        </Pressable>
+      );
+    },
+    [handleOpen, showActions, theme.backgroundElement],
+  );
+
+  const separator = useCallback(() => <View style={styles.separator} />, []);
+
+  const hasEntries = entries.length > 0;
 
   return (
-    <ScrollView
-      style={[styles.scrollView, { backgroundColor: theme.background }]}
-      contentInset={insets}
-      contentContainerStyle={[styles.contentContainer, contentPlatformStyle]}>
-      <ThemedView style={styles.container}>
-        <ThemedView style={styles.titleContainer}>
-          <ThemedText type="subtitle">ライブラリ</ThemedText>
-          <ThemedText style={styles.centerText} themeColor="textSecondary">
-            This starter app includes example{'\n'}code to help you get started.
+    <ThemedView className="flex-1 items-center">
+      <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
+        <ThemedText type="subtitle">ライブラリ</ThemedText>
+        {hasEntries && (
+          <ThemedText type="small" themeColor="textSecondary">
+            {formatLibrarySummary(entries)}
           </ThemedText>
-
-          <ExternalLink href="https://docs.expo.dev" asChild>
-            <Pressable style={({ pressed }) => pressed && styles.pressed}>
-              <ThemedView type="backgroundElement" style={styles.linkButton}>
-                <ThemedText type="link">Expo documentation</ThemedText>
-                <SymbolView
-                  tintColor={theme.text}
-                  name={{ ios: 'arrow.up.right.square', android: 'link', web: 'link' }}
-                  size={12}
-                />
-              </ThemedView>
-            </Pressable>
-          </ExternalLink>
-        </ThemedView>
-
-        <ThemedView style={styles.sectionsWrapper}>
-          <Collapsible title="File-based routing">
-            <ThemedText type="small">
-              This app has two screens: <ThemedText type="code">src/app/index.tsx</ThemedText> and{' '}
-              <ThemedText type="code">src/app/explore.tsx</ThemedText>
-            </ThemedText>
-            <ThemedText type="small">
-              The layout file in <ThemedText type="code">src/app/_layout.tsx</ThemedText> sets up
-              the tab navigator.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/router/introduction">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Android, iOS, and web support">
-            <ThemedView type="backgroundElement" style={styles.collapsibleContent}>
-              <ThemedText type="small">
-                You can open this project on Android, iOS, and the web. To open the web version,
-                press <ThemedText type="smallBold">w</ThemedText> in the terminal running this
-                project.
-              </ThemedText>
-              <Image
-                source={require('@/assets/images/tutorial-web.png')}
-                style={styles.imageTutorial}
-              />
-            </ThemedView>
-          </Collapsible>
-
-          <Collapsible title="Images">
-            <ThemedText type="small">
-              For static images, you can use the <ThemedText type="code">@2x</ThemedText> and{' '}
-              <ThemedText type="code">@3x</ThemedText> suffixes to provide files for different
-              screen densities.
-            </ThemedText>
-            <Image source={require('@/assets/images/react-logo.png')} style={styles.imageReact} />
-            <ExternalLink href="https://reactnative.dev/docs/images">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Light and dark mode components">
-            <ThemedText type="small">
-              This template has light and dark mode support. The{' '}
-              <ThemedText type="code">useColorScheme()</ThemedText> hook lets you inspect what the
-              user&apos;s current color scheme is, and so you can adjust UI colors accordingly.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/develop/user-interface/color-themes/">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Animations">
-            <ThemedText type="small">
-              This template includes an example of an animated component. The{' '}
-              <ThemedText type="code">src/components/ui/collapsible.tsx</ThemedText> component uses
-              the powerful <ThemedText type="code">react-native-reanimated</ThemedText> library to
-              animate opening this hint.
-            </ThemedText>
-          </Collapsible>
-        </ThemedView>
-        {Platform.OS === 'web' && <WebBadge />}
+        )}
       </ThemedView>
-    </ScrollView>
+
+      {loading ? (
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator />
+        </View>
+      ) : error ? (
+        <View className="flex-1 items-center justify-center px-6">
+          <ThemedText themeColor="textSecondary">{error}</ThemedText>
+        </View>
+      ) : !hasEntries ? (
+        <View className="flex-1 items-center justify-center px-8">
+          <ThemedText themeColor="textSecondary" className="text-center">
+            保存された動画はまだありません
+          </ThemedText>
+          <ThemedText
+            type="small"
+            themeColor="textSecondary"
+            className="mt-2 text-center"
+          >
+            ダウンロードした動画は、保存先が「アプリ内ライブラリ」のときにここへ表示されます。
+          </ThemedText>
+        </View>
+      ) : (
+        <FlatList
+          className="mt-2 w-[94%] flex-1"
+          data={entries}
+          keyExtractor={(entry) => entry.id}
+          renderItem={renderItem}
+          ItemSeparatorComponent={separator}
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: bottomInset }}
+          showsVerticalScrollIndicator={false}
+        />
+      )}
+
+      {selectedIndex !== null && playableItems.length > 0 && (
+        <VideoPlayerModal
+          items={playableItems}
+          index={selectedIndex}
+          onIndexChange={setSelectedIndex}
+          onClose={handleClosePlayer}
+        />
+      )}
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollView: {
-    flex: 1,
-  },
-  contentContainer: {
+  row: {
     flexDirection: 'row',
-    justifyContent: 'center',
-  },
-  container: {
-    maxWidth: MaxContentWidth,
-    flexGrow: 1,
-  },
-  titleContainer: {
-    gap: Spacing.three,
     alignItems: 'center',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.six,
-  },
-  centerText: {
-    textAlign: 'center',
+    gap: 12,
+    padding: 10,
+    borderRadius: 16,
   },
   pressed: {
     opacity: 0.7,
   },
-  linkButton: {
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-    borderRadius: Spacing.five,
-    justifyContent: 'center',
-    gap: Spacing.one,
-    alignItems: 'center',
+  thumbnail: {
+    width: THUMBNAIL_SIZE,
+    height: THUMBNAIL_SIZE,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
-  sectionsWrapper: {
-    gap: Spacing.five,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three,
+  thumbnailPlaceholder: {
+    backgroundColor: 'rgba(128,128,128,0.2)',
   },
-  collapsibleContent: {
-    alignItems: 'center',
+  rowText: {
+    flex: 1,
+    gap: 2,
   },
-  imageTutorial: {
-    width: '100%',
-    aspectRatio: 296 / 171,
-    borderRadius: Spacing.three,
-    marginTop: Spacing.two,
+  rowTitle: {
+    fontWeight: '600',
   },
-  imageReact: {
-    width: 100,
-    height: 100,
-    alignSelf: 'center',
+  separator: {
+    height: 8,
   },
 });
