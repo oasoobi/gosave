@@ -8,6 +8,7 @@ import { useColorScheme } from 'react-native';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { DownloadQueueProvider } from '@/contexts/DownloadQueueContext';
+import { SettingsProvider } from '@/contexts/SettingsContext';
 import { DownloadToast } from '@/components/ui/downloadToast';
 import { cleanupStaleCaches } from '@/lib/cache';
 
@@ -30,11 +31,13 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <DownloadQueueProvider>
-        <AnimatedSplashOverlay />
-        <AppTabs />
-        <DownloadToast />
-      </DownloadQueueProvider>
+      <SettingsProvider>
+        <DownloadQueueProvider>
+          <AnimatedSplashOverlay />
+          <AppTabs />
+          <DownloadToast />
+        </DownloadQueueProvider>
+      </SettingsProvider>
     </ThemeProvider>
   );
 }
