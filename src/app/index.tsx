@@ -1,64 +1,67 @@
-import { Button, Host, Image } from "@expo/ui/swift-ui";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { PlatformColor, Pressable, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { CollectionMenuButton, type CollectionMenuAction } from "@/components/collection-menu-button";
 import { ResultsList } from "@/components/home/results-list";
 import {
   SEARCH_BAR_HEIGHT,
   SearchBar,
 } from "@/components/home/search-bar";
-import { Icon } from "@/components/icon";
+import {
+  SelectionBottomBar,
+  type SelectionBarAction,
+} from "@/components/selection/selection-bottom-bar";
+import { SelectionTopBar } from "@/components/selection/selection-top-bar";
+import { ShareProgressPill } from "@/components/selection/share-progress-pill";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { VideoPlayerModal } from "@/components/video-player-modal";
 import { Spacing } from "@/constants/theme";
+import { useDownloadQueue } from "@/contexts/DownloadQueueContext";
+import { useSelectionMode } from "@/contexts/SelectionModeContext";
 import type { ScrapedItem } from "@/engine/types";
 import { useScrape } from "@/hooks/use-scrape";
+import {
+  areAllSelected,
+  clearSelectedIds,
+  formatBulkDownloadConfirmMessage,
+  formatShareSkipNotice,
+  getActiveDownloadUrls,
+  planHomeDownload,
+  planHomeShare,
+  pruneSelectedIds,
+  selectAllIds,
+  summarizeShareOutcome,
+  toggleSelectedId,
+  type ViewMode,
+} from "@/lib/multi-select";
+import {
+  createHomeVideoShareJob,
+  isSharingAvailable,
+  shareJobsSequentially,
+  type ShareJob,
+  type ShareSequenceProgress,
+} from "@/lib/multi-share";
 import { filterPlayableItems, findItemIndex } from "@/lib/swipe-navigation";
 import { webViewLoader } from "@/scraper";
 import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
-import { GlassView } from "expo-glass-effect";
-import { GlassIconButton } from "@/components/ui/iconButton";
-import { Link } from "expo-router";
-import { SettingsButton } from "@/components/ui/settingsButton";
 import { DownloadQueueButton } from "@/components/ui/downloadQueueButton";
-
-function GlassButton({
-  onPress,
-  disabled,
-  className,
-  children,
-}: {
-  onPress?: () => void;
-  disabled?: boolean;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => ({
-        opacity: pressed ? 0.7 : 1,
-        transform: [{ scale: pressed ? 0.92 : 1 }],
-      })}
-    >
-      <GlassView
-        glassEffectStyle="regular"
-        className={className}
-        pointerEvents="none"
-        isInteractive
-      >
-        <View className="flex-1 items-center justify-center">{children}</View>
-      </GlassView>
-    </Pressable>
-  );
-}
+import { SettingsButton } from "@/components/ui/settingsButton";
 
 export default function HomeScreen() {
   const [value, setValue] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [sharing, setSharing] = useState(false);
+  const [shareProgress, setShareProgress] = useState<ShareSequenceProgress | null>(null);
+  const shareCancelRef = useRef(false);
+
+  const { addDownloads, queue } = useDownloadQueue();
+  const { setSelectionModeActive } = useSelectionMode();
+
   const {
     items,
     loading,
@@ -71,9 +74,25 @@ export default function HomeScreen() {
 
   // 再生できる動画だけをスワイプの対象にする（写真のみのアイテムは飛ばす）
   const playableItems = useMemo(() => filterPlayableItems(items), [items]);
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
+  const allSelected = areAllSelected(selectedIds, itemIds);
 
   const safeAreaInsets = useSafeAreaInsets();
   const restingBottom = safeAreaInsets.bottom + Spacing.one + Spacing.two;
+  const selectionBottomInset = safeAreaInsets.bottom + 96;
+
+  // 画面のアンマウント時にタブバーを必ず戻す
+  useEffect(
+    () => () => {
+      setSelectionModeActive(false);
+    },
+    [setSelectionModeActive],
+  );
+
+  // 結果が入れ替わったら、一覧に存在しない選択を落とす
+  useEffect(() => {
+    setSelectedIds((prev) => pruneSelectedIds(prev, itemIds));
+  }, [itemIds]);
 
   const handleSubmit = (override?: string) => {
     const input = (override ?? value).trim();
@@ -94,6 +113,175 @@ export default function HomeScreen() {
 
   const closePlayer = useCallback(() => setSelectedIndex(null), []);
 
+  // ----------------------------------------
+  // 複数選択モード
+  // ----------------------------------------
+
+  const enterSelectionMode = useCallback(() => {
+    setSelectedIds(clearSelectedIds());
+    setIsSelecting(true);
+    setSelectionModeActive(true);
+  }, [setSelectionModeActive]);
+
+  const exitSelectionMode = useCallback(() => {
+    setIsSelecting(false);
+    setSelectionModeActive(false);
+    setSelectedIds(clearSelectedIds());
+  }, [setSelectionModeActive]);
+
+  const handleToggleSelect = useCallback((item: ScrapedItem) => {
+    setSelectedIds((prev) => toggleSelectedId(prev, item.id));
+  }, []);
+
+  const handleToggleSelectAll = useCallback(() => {
+    setSelectedIds((prev) =>
+      areAllSelected(prev, itemIds) ? clearSelectedIds() : selectAllIds(itemIds),
+    );
+  }, [itemIds]);
+
+  // ----------------------------------------
+  // 一括ダウンロード
+  // ----------------------------------------
+
+  const handleMenuBulkDownload = useCallback(() => {
+    const plan = planHomeDownload(
+      items,
+      new Set(itemIds),
+      getActiveDownloadUrls(queue),
+    );
+    const message = formatBulkDownloadConfirmMessage(plan);
+
+    if (plan.targets.length === 0) {
+      Alert.alert("一括ダウンロード", message);
+      return;
+    }
+
+    Alert.alert("一括ダウンロード", message, [
+      { text: "キャンセル", style: "cancel" },
+      {
+        text: "ダウンロード",
+        onPress: () => {
+          addDownloads(plan.targets);
+        },
+      },
+    ]);
+  }, [addDownloads, itemIds, items, queue]);
+
+  const handleDownloadSelected = useCallback(() => {
+    const plan = planHomeDownload(items, selectedIds, getActiveDownloadUrls(queue));
+
+    if (plan.targets.length === 0) {
+      Alert.alert("一括ダウンロード", formatBulkDownloadConfirmMessage(plan));
+      return;
+    }
+
+    addDownloads(plan.targets);
+    exitSelectionMode();
+  }, [addDownloads, exitSelectionMode, items, queue, selectedIds]);
+
+  // ----------------------------------------
+  // 一括共有（1件ずつ共有シートを開き、一時ファイルは必ず削除する）
+  // ----------------------------------------
+
+  const handleShareSelected = useCallback(async () => {
+    if (sharing) return;
+
+    const plan = planHomeShare(items, selectedIds);
+    const jobs = plan.jobs
+      .map(({ item }) => createHomeVideoShareJob(item))
+      .filter((job): job is ShareJob => job !== null);
+
+    if (jobs.length === 0) {
+      Alert.alert(
+        "共有できません",
+        formatShareSkipNotice(plan) ?? "共有できる動画がありません。",
+      );
+      return;
+    }
+
+    if (!(await isSharingAvailable())) {
+      Alert.alert("共有できません", "この端末では共有を利用できません。");
+      return;
+    }
+
+    shareCancelRef.current = false;
+    setSharing(true);
+
+    try {
+      const result = await shareJobsSequentially(jobs, {
+        onProgress: setShareProgress,
+        isCancelled: () => shareCancelRef.current,
+      });
+
+      const message = summarizeShareOutcome({
+        shared: result.shared,
+        failed: result.failed,
+        cancelled: result.cancelled,
+        skippedHls: plan.skippedHls,
+        skippedNoUrl: plan.skippedNoUrl,
+      });
+
+      exitSelectionMode();
+
+      if (message) {
+        Alert.alert("共有", message);
+      }
+    } catch (error) {
+      console.error("Bulk share failed:", error);
+      Alert.alert(
+        "共有失敗",
+        error instanceof Error ? error.message : "動画を共有できませんでした。",
+      );
+    } finally {
+      setSharing(false);
+      setShareProgress(null);
+    }
+  }, [exitSelectionMode, items, selectedIds, sharing]);
+
+  const handleCancelShare = useCallback(() => {
+    shareCancelRef.current = true;
+  }, []);
+
+  const menuActions = useMemo<CollectionMenuAction[]>(
+    () => [
+      {
+        key: "bulk-download",
+        label: "一括ダウンロード",
+        systemImage: "arrow.down.circle",
+        onPress: handleMenuBulkDownload,
+        disabled: items.length === 0,
+      },
+      {
+        key: "select",
+        label: "選択",
+        systemImage: "checkmark.circle",
+        onPress: enterSelectionMode,
+        disabled: items.length === 0,
+      },
+    ],
+    [enterSelectionMode, handleMenuBulkDownload, items.length],
+  );
+
+  const bottomActions = useMemo<SelectionBarAction[]>(
+    () => [
+      {
+        key: "share",
+        icon: "square.and.arrow.up",
+        label: "選択した動画を共有",
+        onPress: () => void handleShareSelected(),
+        disabled: selectedIds.size === 0 || sharing,
+      },
+      {
+        key: "download",
+        icon: "arrow.down.circle",
+        label: "選択した動画をダウンロード",
+        onPress: handleDownloadSelected,
+        disabled: selectedIds.size === 0 || sharing,
+      },
+    ],
+    [handleDownloadSelected, handleShareSelected, selectedIds.size, sharing],
+  );
+
   // 再生中に検索結果が入れ替わったときは、選択位置を範囲内/閉じるに寄せる
   useEffect(() => {
     if (selectedIndex === null) return;
@@ -106,31 +294,74 @@ export default function HomeScreen() {
 
   return (
     <View className="flex-1 items-center bg-background">
-      <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
-        <ThemedText type="subtitle">GoSave</ThemedText>
-        <View className="flex flex-row items-center gap-2">
-          <DownloadQueueButton />
-          <SettingsButton />
-        </View>
-      </ThemedView>
+      {isSelecting ? (
+        <SelectionTopBar
+          selectedCount={selectedIds.size}
+          allSelected={allSelected}
+          topInset={safeAreaInsets.top}
+          disabled={sharing}
+          onToggleSelectAll={handleToggleSelectAll}
+          onDone={exitSelectionMode}
+        />
+      ) : (
+        <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
+          <ThemedText type="subtitle">GoSave</ThemedText>
+          <View className="flex flex-row items-center gap-2">
+            <CollectionMenuButton
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              actions={menuActions}
+            />
+            <DownloadQueueButton />
+            <SettingsButton />
+          </View>
+        </ThemedView>
+      )}
 
       <ResultsList
         items={items}
         loading={loading}
         error={error}
-        bottomInset={restingBottom + SEARCH_BAR_HEIGHT + Spacing.four}
+        bottomInset={
+          isSelecting
+            ? selectionBottomInset
+            : restingBottom + SEARCH_BAR_HEIGHT + Spacing.four
+        }
+        viewMode={viewMode}
+        selectionMode={isSelecting}
+        selectedIds={selectedIds}
         onSelectItem={openItem}
+        onToggleSelect={handleToggleSelect}
       />
 
-      <SearchBar
-        value={value}
-        onChangeText={setValue}
-        onSubmit={handleSubmit}
-        history={history}
-        onRemoveHistory={(url) => void removeHistoryItem(url)}
-        onClearHistory={() => void clearAllHistory()}
-        restingBottom={restingBottom}
-      />
+      {!isSelecting && (
+        <SearchBar
+          value={value}
+          onChangeText={setValue}
+          onSubmit={handleSubmit}
+          history={history}
+          onRemoveHistory={(url) => void removeHistoryItem(url)}
+          onClearHistory={() => void clearAllHistory()}
+          restingBottom={restingBottom}
+        />
+      )}
+
+      {isSelecting && (
+        <SelectionBottomBar
+          bottom={safeAreaInsets.bottom + 12}
+          actions={bottomActions}
+        />
+      )}
+
+      {isSelecting && shareProgress && (
+        <ShareProgressPill
+          current={shareProgress.index}
+          total={shareProgress.total}
+          title={shareProgress.title}
+          bottom={safeAreaInsets.bottom + 12 + 56 + 10}
+          onCancel={handleCancelShare}
+        />
+      )}
 
       {selectedIndex !== null && playableItems.length > 0 && (
         <VideoPlayerModal

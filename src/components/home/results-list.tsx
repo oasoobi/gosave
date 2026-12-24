@@ -2,13 +2,13 @@ import {
   Host,
   HStack,
   LazyVStack,
-  Picker,
   ScrollView,
   Spacer,
   Text as SwiftText,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
+  background,
   contentShape,
   font,
   foregroundStyle,
@@ -17,12 +17,10 @@ import {
   onTapGesture,
   opacity,
   padding,
-  pickerStyle,
   scrollDismissesKeyboard,
   shapes,
-  tag,
 } from "@expo/ui/swift-ui/modifiers";
-import React, { memo, useCallback, useMemo, useState } from "react";
+import React, { memo, useCallback, useMemo } from "react";
 import {
   ActivityIndicator,
   View,
@@ -34,8 +32,8 @@ import { ItemThumbnail } from "@/components/home/item-thumbnail";
 import { ThemedText } from "@/components/themed-text";
 import type { ScrapedItem } from "@/engine/types";
 import { useTheme } from "@/hooks/use-theme";
+import type { ViewMode } from "@/lib/multi-select";
 
-type ViewMode = "list" | "grid";
 type Size = { width: number; height: number };
 type Entry = { key: string; item: ScrapedItem };
 type GridRow = { key: string; entries: Entry[] };
@@ -52,11 +50,9 @@ const OVERSCAN = 3;
 const LIST_ROW_STATIC = [
   padding({ vertical: 8 }),
   frame({ maxWidth: Infinity, alignment: "leading" }),
-  contentShape(shapes.rectangle()),
 ];
 const LIST_TEXT_COLUMN = [frame({ maxWidth: Infinity, alignment: "leading" })];
 const HEADER_PADDING = [padding({ bottom: 6 })];
-const PICKER_MODIFIERS = [pickerStyle("segmented"), frame({ width: 112, height: 32 })];
 const ROOT_FRAME = [
   frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: "top" }),
 ];
@@ -64,8 +60,6 @@ const SCROLL_MODIFIERS = [
   frame({ maxWidth: Infinity, maxHeight: Infinity }),
   scrollDismissesKeyboard("interactively"),
 ];
-const TAG_LIST = [tag("list")];
-const TAG_GRID = [tag("grid")];
 
 // ---- キー付与:index に依存せず、重複だけ連番で区別 ----
 const baseKey = (item: ScrapedItem) =>
@@ -87,20 +81,44 @@ const gridRowKeyExtractor = (row: GridRow) => row.key;
 // ---- 行コンポーネント(memo) ----
 type ListRowProps = {
   item: ScrapedItem;
-  onSelect: (item: ScrapedItem) => void;
+  selected: boolean;
+  selectionMode: boolean;
+  highlightColor: string;
+  onPress: (item: ScrapedItem) => void;
   titleModifiers: Modifiers;
   subModifiers: Modifiers;
 };
 
 const ListRow = memo(
-  function ListRow({ item, onSelect, titleModifiers, subModifiers }: ListRowProps) {
+  function ListRow({
+    item,
+    selected,
+    selectionMode,
+    highlightColor,
+    onPress,
+    titleModifiers,
+    subModifiers,
+  }: ListRowProps) {
     const rowModifiers = useMemo(
-      () => [...LIST_ROW_STATIC, onTapGesture(() => onSelect(item))],
-      [item, onSelect]
+      () => [
+        ...LIST_ROW_STATIC,
+        ...(selectionMode && selected
+          ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 14 }))]
+          : []),
+        contentShape(shapes.rectangle()),
+        onTapGesture(() => onPress(item)),
+      ],
+      [item, onPress, selectionMode, selected, highlightColor]
     );
     return (
       <HStack alignment="center" spacing={12} modifiers={rowModifiers}>
-        <ItemThumbnail item={item} size={LIST_THUMB_SIZE} radius={8} />
+        <ItemThumbnail
+          item={item}
+          size={LIST_THUMB_SIZE}
+          radius={8}
+          selectionMode={selectionMode}
+          selected={selected}
+        />
         <VStack alignment="leading" spacing={2} modifiers={LIST_TEXT_COLUMN}>
           <SwiftText modifiers={titleModifiers}>{item.title}</SwiftText>
           <SwiftText modifiers={subModifiers}>
@@ -112,7 +130,10 @@ const ListRow = memo(
   },
   (prev, next) =>
     prev.item === next.item &&
-    prev.onSelect === next.onSelect &&
+    prev.selected === next.selected &&
+    prev.selectionMode === next.selectionMode &&
+    prev.highlightColor === next.highlightColor &&
+    prev.onPress === next.onPress &&
     prev.titleModifiers === next.titleModifiers &&
     prev.subModifiers === next.subModifiers
 );
@@ -120,12 +141,23 @@ const ListRow = memo(
 type GridRowProps = {
   entries: Entry[];
   tileSize: Size;
-  onSelect: (item: ScrapedItem) => void;
+  selectionMode: boolean;
+  selectedIds: ReadonlySet<string>;
+  highlightColor: string;
+  onPress: (item: ScrapedItem) => void;
   tileTitleModifiers: Modifiers;
 };
 
 const GridRowView = memo(
-  function GridRowView({ entries, tileSize, onSelect, tileTitleModifiers }: GridRowProps) {
+  function GridRowView({
+    entries,
+    tileSize,
+    selectionMode,
+    selectedIds,
+    highlightColor,
+    onPress,
+    tileTitleModifiers,
+  }: GridRowProps) {
     const spacerModifiers = useMemo(
       () => [frame({ width: tileSize.width })],
       [tileSize.width]
@@ -137,7 +169,10 @@ const GridRowView = memo(
             key={e.key}
             item={e.item}
             tileSize={tileSize}
-            onSelect={onSelect}
+            selected={selectionMode && selectedIds.has(e.item.id)}
+            selectionMode={selectionMode}
+            highlightColor={highlightColor}
+            onPress={onPress}
             titleModifiers={tileTitleModifiers}
           />
         ))}
@@ -147,8 +182,11 @@ const GridRowView = memo(
   },
   (prev, next) =>
     prev.tileSize === next.tileSize &&
-    prev.onSelect === next.onSelect &&
+    prev.onPress === next.onPress &&
     prev.tileTitleModifiers === next.tileTitleModifiers &&
+    prev.selectionMode === next.selectionMode &&
+    prev.selectedIds === next.selectedIds &&
+    prev.highlightColor === next.highlightColor &&
     prev.entries.length === next.entries.length &&
     prev.entries.every((e, i) => e.item === next.entries[i].item)
 );
@@ -156,27 +194,42 @@ const GridRowView = memo(
 type GridTileProps = {
   item: ScrapedItem;
   tileSize: Size;
-  onSelect: (item: ScrapedItem) => void;
+  selected: boolean;
+  selectionMode: boolean;
+  highlightColor: string;
+  onPress: (item: ScrapedItem) => void;
   titleModifiers: Modifiers;
 };
 
 const GridTile = memo(function GridTile({
   item,
   tileSize,
-  onSelect,
+  selected,
+  selectionMode,
+  highlightColor,
+  onPress,
   titleModifiers,
 }: GridTileProps) {
   const tileModifiers = useMemo(
     () => [
       frame({ width: tileSize.width, alignment: "leading" }),
+      ...(selectionMode && selected
+        ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 16 }))]
+        : []),
       contentShape(shapes.rectangle()),
-      onTapGesture(() => onSelect(item)),
+      onTapGesture(() => onPress(item)),
     ],
-    [tileSize.width, item, onSelect]
+    [tileSize.width, item, onPress, selectionMode, selected, highlightColor]
   );
   return (
     <VStack alignment="leading" spacing={6} modifiers={tileModifiers}>
-      <ItemThumbnail item={item} size={tileSize} radius={14} />
+      <ItemThumbnail
+        item={item}
+        size={tileSize}
+        radius={14}
+        selectionMode={selectionMode}
+        selected={selected}
+      />
       <SwiftText modifiers={titleModifiers}>{item.title}</SwiftText>
     </VStack>
   );
@@ -188,7 +241,14 @@ type Props = {
   loading: boolean;
   error: string | null;
   bottomInset: number;
+  /** 表示方法（画面ヘッダーのメニューから切り替える） */
+  viewMode: ViewMode;
+  /** 複数選択モード中か */
+  selectionMode: boolean;
+  /** 選択中のアイテム ID（item.id） */
+  selectedIds: ReadonlySet<string>;
   onSelectItem: (item: ScrapedItem) => void; // 親側で useCallback 推奨
+  onToggleSelect: (item: ScrapedItem) => void; // 選択モード中のタップ
 };
 
 export function ResultsList({
@@ -196,9 +256,12 @@ export function ResultsList({
   loading,
   error,
   bottomInset,
+  viewMode,
+  selectionMode,
+  selectedIds,
   onSelectItem,
+  onToggleSelect,
 }: Props) {
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const { width: windowWidth } = useWindowDimensions();
   const colorScheme = useColorScheme();
   const theme = useTheme();
@@ -219,6 +282,18 @@ export function ResultsList({
     return rows;
   }, [entries]);
 
+  // 選択モード中のタップは再生ではなく選択トグル
+  const itemPress = useCallback(
+    (item: ScrapedItem) => {
+      if (selectionMode) {
+        onToggleSelect(item);
+      } else {
+        onSelectItem(item);
+      }
+    },
+    [selectionMode, onSelectItem, onToggleSelect]
+  );
+
   // theme.text 依存の modifiers は色が変わるときだけ作り直す
   const titleModifiers = useMemo(
     () => [font({ size: 16, weight: "medium" }), foregroundStyle(theme.text), lineLimit(2)],
@@ -237,12 +312,22 @@ export function ResultsList({
     ({ item: e }: { item: Entry }) => (
       <ListRow
         item={e.item}
-        onSelect={onSelectItem}
+        selected={selectionMode && selectedIds.has(e.item.id)}
+        selectionMode={selectionMode}
+        highlightColor={theme.backgroundSelected}
+        onPress={itemPress}
         titleModifiers={titleModifiers}
         subModifiers={subModifiers}
       />
     ),
-    [onSelectItem, titleModifiers, subModifiers]
+    [
+      itemPress,
+      titleModifiers,
+      subModifiers,
+      selectionMode,
+      selectedIds,
+      theme.backgroundSelected,
+    ]
   );
 
   const renderGridRow = useCallback(
@@ -250,11 +335,21 @@ export function ResultsList({
       <GridRowView
         entries={row.entries}
         tileSize={tileSize}
-        onSelect={onSelectItem}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        highlightColor={theme.backgroundSelected}
+        onPress={itemPress}
         tileTitleModifiers={tileTitleModifiers}
       />
     ),
-    [onSelectItem, tileSize, tileTitleModifiers]
+    [
+      itemPress,
+      tileSize,
+      tileTitleModifiers,
+      selectionMode,
+      selectedIds,
+      theme.backgroundSelected,
+    ]
   );
 
   const lazyStackModifiers = useMemo(
@@ -278,18 +373,12 @@ export function ResultsList({
           style={{ flex: 1, width: "100%" }}
         >
           <VStack alignment="leading" spacing={0} modifiers={ROOT_FRAME}>
-            <HStack alignment="center" modifiers={HEADER_PADDING}>
-              <SwiftText modifiers={subModifiers}>{items.length}件</SwiftText>
-              <Spacer />
-              <Picker
-                modifiers={PICKER_MODIFIERS}
-                selection={viewMode}
-                onSelectionChange={(s) => setViewMode(s as ViewMode)}
-              >
-                <SwiftText modifiers={TAG_LIST}>リスト</SwiftText>
-                <SwiftText modifiers={TAG_GRID}>タイル</SwiftText>
-              </Picker>
-            </HStack>
+            {!selectionMode && (
+              <HStack alignment="center" modifiers={HEADER_PADDING}>
+                <SwiftText modifiers={subModifiers}>{items.length}件</SwiftText>
+                <Spacer />
+              </HStack>
+            )}
 
             <ScrollView modifiers={SCROLL_MODIFIERS}>
               <LazyVStack
