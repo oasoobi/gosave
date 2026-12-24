@@ -1,24 +1,14 @@
-import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Pressable,
-  StyleSheet,
-  View,
-  type ListRenderItemInfo,
-} from 'react-native';
+import { ActivityIndicator, Alert, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { LibraryList } from '@/components/library-list';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { VideoPlayerModal } from '@/components/video-player-modal';
-import { VideoThumbnail } from '@/components/video-thumbnail';
 import { BottomTabInset, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
 import {
   loadLibraryEntries,
   removeLibraryEntry,
@@ -30,34 +20,12 @@ import {
   libraryEntryToPlayableItem,
   type LibraryEntry,
 } from '@/lib/app-library-rules';
-import { formatBytes } from '@/lib/download-size';
 import { getShareVideoExtension } from '@/lib/share-filename';
-
-const THUMBNAIL_SIZE = 64;
-
-function formatEntryMeta(entry: LibraryEntry): string {
-  const parts: string[] = [];
-
-  if (entry.qualityLabel) parts.push(entry.qualityLabel);
-
-  const size = formatBytes(entry.size);
-  if (size) parts.push(size);
-
-  if (Number.isFinite(entry.createdAt) && entry.createdAt > 0) {
-    const date = new Date(entry.createdAt);
-    parts.push(
-      `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`,
-    );
-  }
-
-  return parts.join(' ・ ');
-}
 
 export default function LibraryScreen() {
   const safeAreaInsets = useSafeAreaInsets();
   const bottomInset =
     safeAreaInsets.bottom + BottomTabInset + Spacing.three;
-  const theme = useTheme();
 
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -194,77 +162,6 @@ export default function LibraryScreen() {
     [reload],
   );
 
-  const showActions = useCallback(
-    (entry: LibraryEntry) => {
-      Alert.alert(entry.title || '動画', '操作を選択してください', [
-        { text: '共有', onPress: () => void handleShare(entry) },
-        {
-          text: '写真アプリに保存',
-          onPress: () => void handleSaveToPhotos(entry),
-        },
-        { text: '削除', style: 'destructive', onPress: () => handleDelete(entry) },
-        { text: 'キャンセル', style: 'cancel' },
-      ]);
-    },
-    [handleShare, handleSaveToPhotos, handleDelete],
-  );
-
-  const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<LibraryEntry>) => {
-      const localUri = resolveLibraryEntryUri(item);
-      const meta = formatEntryMeta(item);
-
-      return (
-        <Pressable
-          onPress={() => handleOpen(item)}
-          onLongPress={() => showActions(item)}
-          delayLongPress={350}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: theme.backgroundElement },
-            pressed && styles.pressed,
-          ]}
-        >
-          {item.thumbnailUrl ? (
-            <Image
-              source={{ uri: item.thumbnailUrl }}
-              style={styles.thumbnail}
-              contentFit="cover"
-              transition={0}
-              recyclingKey={item.id}
-            />
-          ) : localUri ? (
-            <VideoThumbnail
-              uri={localUri}
-              width={THUMBNAIL_SIZE}
-              height={THUMBNAIL_SIZE}
-            />
-          ) : (
-            <View style={[styles.thumbnail, styles.thumbnailPlaceholder]} />
-          )}
-
-          <View style={styles.rowText}>
-            <ThemedText numberOfLines={2} style={styles.rowTitle}>
-              {item.title || '動画'}
-            </ThemedText>
-            {meta.length > 0 && (
-              <ThemedText
-                type="small"
-                themeColor="textSecondary"
-                numberOfLines={1}
-              >
-                {meta}
-              </ThemedText>
-            )}
-          </View>
-        </Pressable>
-      );
-    },
-    [handleOpen, showActions, theme.backgroundElement],
-  );
-
-  const separator = useCallback(() => <View style={styles.separator} />, []);
-
   const hasEntries = entries.length > 0;
 
   return (
@@ -300,14 +197,13 @@ export default function LibraryScreen() {
           </ThemedText>
         </View>
       ) : (
-        <FlatList
-          className="mt-2 w-[94%] flex-1"
-          data={entries}
-          keyExtractor={(entry) => entry.id}
-          renderItem={renderItem}
-          ItemSeparatorComponent={separator}
-          contentContainerStyle={{ paddingTop: 8, paddingBottom: bottomInset }}
-          showsVerticalScrollIndicator={false}
+        <LibraryList
+          entries={entries}
+          bottomInset={bottomInset}
+          onOpen={handleOpen}
+          onShare={handleShare}
+          onSaveToPhotos={handleSaveToPhotos}
+          onDelete={handleDelete}
         />
       )}
 
@@ -322,35 +218,3 @@ export default function LibraryScreen() {
     </ThemedView>
   );
 }
-
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 10,
-    borderRadius: 16,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  thumbnail: {
-    width: THUMBNAIL_SIZE,
-    height: THUMBNAIL_SIZE,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  thumbnailPlaceholder: {
-    backgroundColor: 'rgba(128,128,128,0.2)',
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontWeight: '600',
-  },
-  separator: {
-    height: 8,
-  },
-});
