@@ -10,6 +10,7 @@ import {
   isCacheVideoFileName,
   isGosaveTempImageName,
   isHlsTempDirName,
+  isMultiShareTempDirName,
   isSafeEntryName,
   isStartupCleanupTarget,
 } from "../cache-rules";
@@ -46,6 +47,43 @@ eq(
 eq("isHlsTempDirName: prefix only", isHlsTempDirName("hls_"), false);
 eq("isHlsTempDirName: not prefix", isHlsTempDirName("xhls_123_ab"), false);
 eq("isHlsTempDirName: path separator", isHlsTempDirName("hls_1/ab"), false);
+
+// isMultiShareTempDirName
+eq(
+  "isMultiShareTempDirName: generated name",
+  isMultiShareTempDirName("multi-share-1735000000000-i00000"),
+  true,
+);
+eq(
+  "isMultiShareTempDirName: prefix only",
+  isMultiShareTempDirName("multi-share-"),
+  false,
+);
+eq(
+  "isMultiShareTempDirName: non-numeric timestamp",
+  isMultiShareTempDirName("multi-share-abc-def"),
+  false,
+);
+eq(
+  "isMultiShareTempDirName: missing random part",
+  isMultiShareTempDirName("multi-share-1735000000000-"),
+  false,
+);
+eq(
+  "isMultiShareTempDirName: uppercase random part",
+  isMultiShareTempDirName("multi-share-1735000000000-ABC123"),
+  false,
+);
+eq(
+  "isMultiShareTempDirName: path separator",
+  isMultiShareTempDirName("multi-share-1-ab/cd"),
+  false,
+);
+eq(
+  "isMultiShareTempDirName: other prefix",
+  isMultiShareTempDirName("hls_1735000000000_ab12cd34"),
+  false,
+);
 
 // isGosaveTempImageName
 eq(
@@ -90,9 +128,19 @@ eq(
   true,
 );
 eq(
+  "cleanup target: multi-share temp dir",
+  isStartupCleanupTarget("multi-share-1735000000000-i00000", "directory"),
+  true,
+);
+eq(
   "cleanup target: ImageManipulator dir",
   isStartupCleanupTarget("ImageManipulator", "directory"),
   true,
+);
+eq(
+  "cleanup target: multi-share dir is not a file target",
+  isStartupCleanupTarget("multi-share-1735000000000-i00000", "file"),
+  false,
 );
 eq(
   "cleanup target: expo-image cache dir left alone",
