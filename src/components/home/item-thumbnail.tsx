@@ -8,6 +8,7 @@ import { SelectionBadge } from "@/components/selection/selection-badge";
 import { VideoThumbnail } from "@/components/video-thumbnail";
 import type { ScrapedItem } from "@/engine/types";
 import { saveImage, shareImage } from "@/lib/image-actions";
+import { hasPlayableMedia } from "@/lib/swipe-navigation";
 import {
   getCachedThumbnail,
   type ThumbnailResult,
@@ -50,6 +51,8 @@ type Props = {
   /** 複数選択モード中は長押しメニューを出さず、選択丸バッジを重ねる */
   selectionMode?: boolean;
   selected?: boolean;
+  /** 長押しメニューの「動画をダウンロード」（動画アイテムのみ表示） */
+  onDownloadItem?: (item: ScrapedItem) => void;
 };
 
 export const ItemThumbnail = React.memo(function ItemThumbnail({
@@ -58,6 +61,7 @@ export const ItemThumbnail = React.memo(function ItemThumbnail({
   radius,
   selectionMode = false,
   selected = false,
+  onDownloadItem,
 }: Props) {
   const [generated, setGenerated] = useState<{
     sourceUri: string;
@@ -104,6 +108,12 @@ export const ItemThumbnail = React.memo(function ItemThumbnail({
   const onOpen = useCallback(() => Linking.openURL(item.pageUrl), [item.pageUrl]);
   const onSave = useCallback(() => void saveImage(uri), [uri]);
   const onShare = useCallback(() => void shareImage(uri), [uri]);
+  const onDownload = useCallback(
+    () => onDownloadItem?.(item),
+    [onDownloadItem, item],
+  );
+  // 動画URLがあるアイテム（動画アイテム）だけダウンロードを出す
+  const canDownload = onDownloadItem != null && hasPlayableMedia(item);
 
   const badgeSize = Math.min(
     28,
@@ -163,6 +173,13 @@ export const ItemThumbnail = React.memo(function ItemThumbnail({
       </ContextMenu.Preview>
 
       <ContextMenu.Items>
+        {canDownload ? (
+          <Button
+            label="動画をダウンロード"
+            systemImage="arrow.down.circle"
+            onPress={onDownload}
+          />
+        ) : null}
         <Button label="リンクをコピー" systemImage="doc.on.doc" onPress={onCopy} />
         <Button label="ページを開く" systemImage="safari" onPress={onOpen} />
         <Button label="画像を保存" systemImage="square.and.arrow.down" onPress={onSave} />
