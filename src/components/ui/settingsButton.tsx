@@ -19,8 +19,10 @@ import {
   VStack,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityLabel,
   buttonBorderShape,
   buttonStyle,
+  contentShape,
   controlSize,
   disabled,
   font,
@@ -34,12 +36,17 @@ import {
   presentationDetents,
   presentationDragIndicator,
   scrollContentBackground,
+  shapes,
   tag,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, PlatformColor } from 'react-native';
 
+import {
+  HEADER_ACTION_CELL_HEIGHT,
+  HEADER_ACTION_CELL_WIDTH,
+} from '@/components/home/header-action-capsule';
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { clearAllCaches, getCacheStats, type CacheStats } from '@/lib/cache';
@@ -53,7 +60,31 @@ const SAVE_DESTINATION_OPTIONS = [
   { value: 'photos', label: '写真アプリ' },
 ] as const;
 
-export function SettingsButton() {
+// 単体表示は丸ガラスボタン。カプセル内（embedded）では個別のガラスを外して plain。
+const STANDALONE_TRIGGER_MODIFIERS = [
+  labelStyle('iconOnly'),
+  buttonBorderShape('circle'),
+  buttonStyle('glass'),
+  font({ size: 20 }),
+  foregroundStyle(PlatformColor('label')),
+];
+
+const EMBEDDED_TRIGGER_MODIFIERS = [
+  labelStyle('iconOnly'),
+  buttonStyle('plain'),
+  font({ size: 20 }),
+  foregroundStyle(PlatformColor('label')),
+  frame({ width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }),
+  contentShape(shapes.rectangle()),
+  accessibilityLabel('設定'),
+];
+
+type Props = {
+  variant?: 'standalone' | 'embedded';
+};
+
+export function SettingsButton({ variant = 'standalone' }: Props = {}) {
+  const embedded = variant === 'embedded';
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
   const { maxConcurrentDownloads, setMaxConcurrentDownloads, queue } = useDownloadQueue();
@@ -184,19 +215,25 @@ export function SettingsButton() {
   };
 
   return (
-    <Host style={{ width: 44, height: 44 }} key="settings-sheet">
-      <VStack>
+    <Host
+      style={
+        embedded
+          ? { width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }
+          : { width: 44, height: 44 }
+      }
+      alignment={embedded ? 'center' : undefined}
+      key="settings-sheet"
+    >
+      <VStack spacing={embedded ? 0 : undefined}>
         <Button
           label="設定"
           systemImage="gearshape"
           onPress={open}
-          modifiers={[
-            labelStyle('iconOnly'),
-            buttonBorderShape('circle'),
-            buttonStyle('glass'),
-            font({ size: 20 }),
-            foregroundStyle(PlatformColor('label')),
-          ]}
+          modifiers={
+            embedded
+              ? EMBEDDED_TRIGGER_MODIFIERS
+              : STANDALONE_TRIGGER_MODIFIERS
+          }
         />
         <BottomSheet isPresented={isPresented} onIsPresentedChange={setIsPresented}>
           <NavigationStack
