@@ -19,6 +19,7 @@ import {
   background,
   buttonBorderShape,
   buttonStyle,
+  contentShape,
   controlSize,
   cornerRadius,
   font,
@@ -34,10 +35,15 @@ import {
   presentationDragIndicator,
   scaleEffect,
   scrollContentBackground,
+  shapes,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 import { Image as RNImage, PlatformColor } from 'react-native';
+import {
+  HEADER_ACTION_CELL_HEIGHT,
+  HEADER_ACTION_CELL_WIDTH,
+} from '@/components/home/header-action-capsule';
 import { useDownloadQueue, type QueueItem } from '@/contexts/DownloadQueueContext';
 import { formatDownloadSize } from '@/lib/download-size';
 
@@ -82,7 +88,31 @@ function getStatusLabel(
     : 'ダウンロード中';
 }
 
-export function DownloadQueueButton() {
+// 単体表示は丸ガラスボタン。カプセル内（embedded）では個別のガラスを外して plain。
+const STANDALONE_TRIGGER_MODIFIERS = [
+  labelStyle('iconOnly'),
+  buttonBorderShape('circle'),
+  buttonStyle('glass'),
+  font({ size: 20 }),
+  foregroundStyle(PlatformColor('label')),
+];
+
+const EMBEDDED_TRIGGER_MODIFIERS = [
+  labelStyle('iconOnly'),
+  buttonStyle('plain'),
+  font({ size: 20 }),
+  foregroundStyle(PlatformColor('label')),
+  frame({ width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }),
+  contentShape(shapes.rectangle()),
+  accessibilityLabel('ダウンロードキュー'),
+];
+
+type Props = {
+  variant?: 'standalone' | 'embedded';
+};
+
+export function DownloadQueueButton({ variant = 'standalone' }: Props = {}) {
+  const embedded = variant === 'embedded';
   const [isPresented, setIsPresented] = useState(false);
   const [detent, setDetent] = useState<PresentationDetent>('medium');
   const { queue, cancelDownload } = useDownloadQueue();
@@ -93,19 +123,25 @@ export function DownloadQueueButton() {
   };
 
   return (
-    <Host style={{ width: 44, height: 44 }} key="download-queue-sheet">
-      <VStack>
+    <Host
+      style={
+        embedded
+          ? { width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }
+          : { width: 44, height: 44 }
+      }
+      alignment={embedded ? 'center' : undefined}
+      key="download-queue-sheet"
+    >
+      <VStack spacing={embedded ? 0 : undefined}>
         <Button
           label="ダウンロードキュー"
           systemImage="arrow.down.circle"
           onPress={open}
-          modifiers={[
-            labelStyle('iconOnly'),
-            buttonBorderShape('circle'),
-            buttonStyle('glass'),
-            font({ size: 20 }),
-            foregroundStyle(PlatformColor('label')),
-          ]}
+          modifiers={
+            embedded
+              ? EMBEDDED_TRIGGER_MODIFIERS
+              : STANDALONE_TRIGGER_MODIFIERS
+          }
         />
         <BottomSheet isPresented={isPresented} onIsPresentedChange={setIsPresented}>
           <NavigationStack

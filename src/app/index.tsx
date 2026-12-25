@@ -3,6 +3,7 @@ import { Alert, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CollectionMenuButton, type CollectionMenuAction } from "@/components/collection-menu-button";
+import { HeaderActionCapsule } from "@/components/home/header-action-capsule";
 import { ResultsList } from "@/components/home/results-list";
 import {
   SEARCH_BAR_HEIGHT,
@@ -312,15 +313,16 @@ export default function HomeScreen() {
       ) : (
         <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
           <ThemedText type="subtitle">GoSave</ThemedText>
-          <View className="flex flex-row items-center gap-2">
+          <HeaderActionCapsule>
             <CollectionMenuButton
+              variant="embedded"
               viewMode={viewMode}
               onViewModeChange={setViewMode}
               actions={menuActions}
             />
-            <DownloadQueueButton />
-            <SettingsButton />
-          </View>
+            <DownloadQueueButton variant="embedded" />
+            <SettingsButton variant="embedded" />
+          </HeaderActionCapsule>
         </ThemedView>
       )}
 

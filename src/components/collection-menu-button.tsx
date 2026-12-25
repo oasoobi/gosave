@@ -16,6 +16,7 @@ import {
   background,
   buttonBorderShape,
   buttonStyle,
+  contentShape,
   disabled,
   font,
   foregroundStyle,
@@ -24,12 +25,17 @@ import {
   labelStyle,
   padding,
   pickerStyle,
+  shapes,
   tag,
 } from "@expo/ui/swift-ui/modifiers";
 import type { SFSymbol } from "expo-symbols";
 import React from "react";
 import { PlatformColor, useColorScheme } from "react-native";
 
+import {
+  HEADER_ACTION_CELL_HEIGHT,
+  HEADER_ACTION_CELL_WIDTH,
+} from "@/components/home/header-action-capsule";
 import { isViewMode, type ViewMode } from "@/lib/multi-select";
 
 import { useAssets } from "expo-asset";
@@ -46,6 +52,11 @@ type Props = {
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
   actions: CollectionMenuAction[];
+  /**
+   * "standalone"（既定）: 単体の丸ガラスボタン（ライブラリタブなど）。
+   * "embedded": HeaderActionCapsule の中に並べる透明スタイル（ガラスはカプセル側が持つ）。
+   */
+  variant?: "standalone" | "embedded";
 };
 
 // useAssets に毎回新しい配列を渡すと再読み込みの原因になるためモジュール定数にする。
@@ -69,6 +80,15 @@ const TRIGGER_MODIFIERS = [
   accessibilityLabel("表示と操作"),
 ];
 
+// カプセル内では個別のガラス丸を外し、plain スタイルでセル全体（40 × 48）をタップ領域にする。
+const EMBEDDED_TRIGGER_MODIFIERS = [
+  buttonStyle("plain"),
+  foregroundStyle(PlatformColor("label")),
+  frame({ width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }),
+  contentShape(shapes.rectangle()),
+  accessibilityLabel("表示と操作"),
+];
+
 /**
  * iPhone 純正「電話」アプリのフィルタボタン風メニュー。
  * 上部: リスト表示 / タイル表示の切り替え（パレットピッカーで選択中にチェック）
@@ -78,15 +98,23 @@ export function CollectionMenuButton({
   viewMode,
   onViewModeChange,
   actions,
+  variant = "standalone",
 }: Props) {
-
+  const embedded = variant === "embedded";
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
   const [assets] = useAssets(MENU_ICONS);
   const iconOffset = isDark ? 4 : 0;
 
   return (
-    <Host style={{ width: 44, height: 44 }}>
+    <Host
+      style={
+        embedded
+          ? { width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }
+          : { width: 44, height: 44 }
+      }
+      alignment={embedded ? "center" : undefined}
+    >
       <Menu
         label={
           <Image
@@ -98,7 +126,7 @@ export function CollectionMenuButton({
           />
         }
         systemImage="ellipsis"
-        modifiers={TRIGGER_MODIFIERS}
+        modifiers={embedded ? EMBEDDED_TRIGGER_MODIFIERS : TRIGGER_MODIFIERS}
       >
         <ControlGroup>
           {assets && (
