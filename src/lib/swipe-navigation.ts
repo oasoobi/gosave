@@ -39,6 +39,22 @@ export function getPageIndexForOffset(
   return clampItemIndex(Math.round(offsetX / viewportWidth), count);
 }
 
+/**
+ * 一覧から deletedIndex の項目を1件削除した後の、選択インデックスを返す。
+ * 削除した位置に次の項目が繰り上がるので同じインデックスを維持し、
+ * 末尾を削除した場合は1つ前に寄せる。残りが0件になったら -1（プレイヤーを閉じる）。
+ */
+export function getIndexAfterDelete(
+  deletedIndex: number,
+  countBefore: number,
+): number {
+  if (!Number.isFinite(countBefore) || countBefore <= 0) return -1;
+  const remaining = Math.trunc(countBefore) - 1;
+  if (remaining <= 0) return -1;
+  if (!Number.isFinite(deletedIndex)) return 0;
+  return clampItemIndex(deletedIndex, remaining);
+}
+
 /** 選択されたアイテムのインデックスを参照一致 → id/mediaUrl 一致の順で探す */
 export function findItemIndex(
   items: readonly ScrapedItem[],

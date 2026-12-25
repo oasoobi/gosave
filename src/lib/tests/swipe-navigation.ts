@@ -9,6 +9,7 @@ import {
   clampItemIndex,
   filterPlayableItems,
   findItemIndex,
+  getIndexAfterDelete,
   getPageIndexForOffset,
   hasPlayableMedia,
 } from "../swipe-navigation";
@@ -112,6 +113,21 @@ eq(
   findItemIndex(filterPlayableItems(mixed), mixed[2]),
   1,
 );
+
+// ---- getIndexAfterDelete ----
+eq("after delete: middle keeps index for next item", getIndexAfterDelete(1, 3), 1);
+eq("after delete: first keeps 0", getIndexAfterDelete(0, 3), 0);
+eq("after delete: last clamps to previous", getIndexAfterDelete(2, 3), 1);
+eq("after delete: two items, first", getIndexAfterDelete(0, 2), 0);
+eq("after delete: two items, last", getIndexAfterDelete(1, 2), 0);
+eq("after delete: last remaining item closes (-1)", getIndexAfterDelete(0, 1), -1);
+eq("after delete: empty list before delete", getIndexAfterDelete(0, 0), -1);
+eq("after delete: negative count", getIndexAfterDelete(0, -2), -1);
+eq("after delete: NaN count", getIndexAfterDelete(0, Number.NaN), -1);
+eq("after delete: out of range index clamps", getIndexAfterDelete(9, 4), 2);
+eq("after delete: negative index clamps to 0", getIndexAfterDelete(-2, 4), 0);
+eq("after delete: non-integer index truncates", getIndexAfterDelete(1.9, 4), 1);
+eq("after delete: NaN index falls back to 0", getIndexAfterDelete(Number.NaN, 4), 0);
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failed, ${passed} passed`);

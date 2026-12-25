@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Easing,
   FlatList,
   LayoutAnimation,
   Modal,
@@ -42,6 +43,14 @@ import {
 } from "@/lib/share-filename";
 import { isUriInsideDirectory } from "@/lib/app-library-rules";
 import {
+  DISMISS_PROGRESS_DISTANCE_RATIO,
+  calcDismissBackdropOpacity,
+  calcDismissScale,
+  clampDismissOffset,
+  shouldDismissVerticalSwipe,
+  shouldStartVerticalDismiss,
+} from "@/lib/player-dismiss";
+import {
   clampItemIndex,
   getPageIndexForOffset,
   type PlayableScrapedItem,
@@ -53,7 +62,18 @@ type Props = {
   index: number;
   onIndexChange: (index: number) => void;
   onClose: () => void;
+  /**
+   * ライブラリのローカル動画を削除する。渡されたときだけローカル項目のプレイヤーに
+   * 「ライブラリから削除」ボタンを表示する（ホームタブの検索結果からは渡さない）。
+   * 実ファイルと index.json の削除・一覧の再読み込みは呼び出し側が行う。
+   */
+  onDeleteItem?: (item: PlayableScrapedItem) => Promise<void>;
 };
+
+// iOS のダークモードの systemRed（削除ボタンの destructive カラー）
+const DESTRUCTIVE_RED = "#FF453A";
+// 下スワイプを離したあと、閉じるアニメーションの時間(ms)
+const DISMISS_CLOSE_DURATION = 220;
 
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -380,7 +400,13 @@ const PagerPage = React.memo(function PagerPage({
 // Player
 // ----------------------------------------
 
-export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props) {
+export function VideoPlayerModal({
+  items,
+  index,
+  onIndexChange,
+  onClose,
+  onDeleteItem,
+}: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
@@ -415,6 +441,10 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress] = useState<DownloadProgress | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
+  // 削除確認で再生を止めたとき、キャンセル・失敗後に再生を再開するためのフラグ
+  const resumeAfterDeleteCancelRef = useRef(false);
 
   const [volumeOpen, setVolumeOpen] = useState(false);
 
@@ -536,6 +566,133 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     }
     onClose();
   }, [onClose]);
+
+  // ----------------------------------------
+  // Swipe down to dismiss (iOS 写真アプリ風)
+  // ----------------------------------------
+
+  // 下スワイプ中の縦移動量(px)。0 が元の位置で、画面高さまで動かすと画面外へ抜ける
+  const dismissY = useRef(new Animated.Value(0)).current;
+  const heightRef = useRef(height);
+  heightRef.current = height;
+  const dismissingRef = useRef(false);
+
+  const runDismissClose = useCallback(() => {
+    if (dismissingRef.current) return;
+    dismissingRef.current = true;
+    // スライドアウト中に音が鳴り続けないよう、閉じる前に再生を止める
+    activePlayerRef.current?.pause();
+    Animated.timing(dismissY, {
+      toValue: heightRef.current,
+      duration: DISMISS_CLOSE_DURATION,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start(() => {
+      dismissingRef.current = false;
+      // 「×」閉じるボタンと同じクローズ処理（画面回転の復帰 → onClose）を通す
+      void handleClose();
+    });
+  }, [dismissY, handleClose]);
+  const runDismissCloseRef = useRef(runDismissClose);
+  runDismissCloseRef.current = runDismissClose;
+
+  const springDismissBack = useCallback(() => {
+    Animated.spring(dismissY, {
+      toValue: 0,
+      speed: 14,
+      bounciness: 4,
+      useNativeDriver: true,
+    }).start();
+  }, [dismissY]);
+  const springDismissBackRef = useRef(springDismissBack);
+  springDismissBackRef.current = springDismissBack;
+
+  // 下スワイプは「サムネイル＋動画」のレイヤーにだけ付ける。
+  // 上に重なるコントロール（シークバー・音量スライダー・ボタン類）は別レイヤーなので、
+  // それらから始まったタッチはこの PanResponder に届かず、ドラッグ・タップを邪魔しない。
+  // 横スワイプ（FlatList のページング）は、縦優勢の下移動だけを capture でつかむことで競合させない。
+  // なお PanResponder は grant 時に dy を 0 に戻すので、capture した時点の移動量を
+  // 取り置いて、指の位置からずれずに追従するようにする。
+  const dismissGrabOffsetRef = useRef(0);
+  const dismissPanResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_event, gestureState) => {
+        if (dismissingRef.current) return false;
+        if (gestureState.numberActiveTouches > 1) return false;
+        if (
+          !shouldStartVerticalDismiss(gestureState.dx, gestureState.dy)
+        ) {
+          return false;
+        }
+        dismissGrabOffsetRef.current = Math.max(0, gestureState.dy);
+        return true;
+      },
+
+      onPanResponderGrant: () => {
+        dismissY.stopAnimation();
+        dismissY.setValue(dismissGrabOffsetRef.current);
+      },
+
+      onPanResponderMove: (_event, gestureState) => {
+        dismissY.setValue(
+          clampDismissOffset(dismissGrabOffsetRef.current + gestureState.dy),
+        );
+      },
+
+      onPanResponderRelease: (_event, gestureState) => {
+        const totalDy = clampDismissOffset(
+          dismissGrabOffsetRef.current + gestureState.dy,
+        );
+        if (shouldDismissVerticalSwipe(totalDy, gestureState.vy)) {
+          runDismissCloseRef.current();
+        } else {
+          springDismissBackRef.current();
+        }
+      },
+
+      onPanResponderTerminate: () => {
+        springDismissBackRef.current();
+      },
+
+      onPanResponderTerminationRequest: () => false,
+    }),
+  ).current;
+
+  // ドラッグ中にコンテンツを縮小(1 → 0.92)、黒背景を薄く(1 → 0.4)、閉じるスライドで背景は 0 まで消す
+  const dismissInputRange = useMemo(
+    () => [
+      0,
+      Math.max(1, height * DISMISS_PROGRESS_DISTANCE_RATIO),
+      Math.max(2, height),
+    ],
+    [height],
+  );
+  const dismissScale = useMemo(
+    () =>
+      dismissY.interpolate({
+        inputRange: dismissInputRange,
+        outputRange: [
+          calcDismissScale(0, height),
+          calcDismissScale(dismissInputRange[1], height),
+          calcDismissScale(dismissInputRange[1], height),
+        ],
+        extrapolate: "clamp",
+      }),
+    [dismissY, dismissInputRange, height],
+  );
+  const dismissBackdropOpacity = useMemo(
+    () =>
+      dismissY.interpolate({
+        inputRange: dismissInputRange,
+        outputRange: [
+          calcDismissBackdropOpacity(0, height),
+          calcDismissBackdropOpacity(dismissInputRange[1], height),
+          0,
+        ],
+        extrapolate: "clamp",
+      }),
+    [dismissY, dismissInputRange, height],
+  );
 
   // ----------------------------------------
   // Controls visibility / timers
@@ -700,6 +857,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     setIsSliding(false);
     setDownloading(false);
     setSharing(false);
+    setDeleting(false);
+    deletingRef.current = false;
+    resumeAfterDeleteCancelRef.current = false;
   }, [currentIndex, hideCenterControls]);
 
   // ----------------------------------------
@@ -896,6 +1056,8 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
   // アプリ内ライブラリの動画（ローカルファイル）は保存済みなのでダウンロードボタンを出さない
   const isLocalItem = currentItem.mediaUrl.startsWith("file://");
+  // ライブラリから開いたローカル動画だけ、共有の隣に「ライブラリから削除」ボタンを出す
+  const showDeleteButton = isLocalItem && !!onDeleteItem;
 
   // ----------------------------------------
   // Playback controls
@@ -1128,6 +1290,80 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
   };
 
   // ----------------------------------------
+  // Delete from library
+  // ----------------------------------------
+
+  // 確認ダイアログを出している間は再生を止め、キャンセル・失敗したら元の再生状態に戻す
+  const pauseForDeleteConfirm = () => {
+    const player = activePlayerRef.current;
+    if (!player || !playingRef.current) return;
+    player.pause();
+    resumeAfterDeleteCancelRef.current = true;
+  };
+
+  const resumeAfterDeleteCancel = () => {
+    if (!resumeAfterDeleteCancelRef.current) return;
+    resumeAfterDeleteCancelRef.current = false;
+    const player = activePlayerRef.current;
+    if (!player) return;
+    const isEnded =
+      player.duration > 0 && player.currentTime >= player.duration - 0.5;
+    if (isEnded) player.replay();
+    player.play();
+  };
+
+  const runDeleteItem = async (target: PlayableScrapedItem) => {
+    if (!onDeleteItem) return;
+    // ローカルファイル（アプリ内ライブラリ）だけを削除の対象にする
+    if (!target.mediaUrl.startsWith("file://")) return;
+
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      // index.json と実ファイルの削除、一覧の再読み込み、選択位置の調整は呼び出し側が行う
+      await onDeleteItem(target);
+      // 成功後は再生を再開しない。次の動画へ移った場合は ActiveSlide が作り直されて再生される
+      resumeAfterDeleteCancelRef.current = false;
+    } catch (error) {
+      console.error("Delete library entry failed:", error);
+      Alert.alert("削除できませんでした", "動画を削除できませんでした。");
+      resumeAfterDeleteCancel();
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  };
+
+  const handleDelete = () => {
+    if (!onDeleteItem || deletingRef.current) return;
+    const target = currentItem;
+    if (!target) return;
+    // ホームタブの検索結果（リモートの動画）は削除しない
+    if (!target.mediaUrl.startsWith("file://")) return;
+
+    pauseForDeleteConfirm();
+    Alert.alert(
+      "動画を削除しますか？",
+      `「${target.title || "動画"}」をライブラリから削除します。この操作は取り消せません。`,
+      [
+        {
+          text: "キャンセル",
+          style: "cancel",
+          onPress: resumeAfterDeleteCancel,
+        },
+        {
+          text: "削除",
+          style: "destructive",
+          onPress: () => {
+            void runDeleteItem(target);
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: resumeAfterDeleteCancel },
+    );
+  };
+
+  // ----------------------------------------
   // UI
   // ----------------------------------------
 
@@ -1140,7 +1376,9 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     <Modal
       visible
       animationType="fade"
-      presentationStyle="fullScreen"
+      // 下スワイプ中に背景を薄くして一覧が透けて見えるよう、モーダル自体は透過にする
+      transparent
+      presentationStyle="overFullScreen"
       supportedOrientations={[
         "portrait",
         "landscape",
@@ -1151,71 +1389,91 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
     >
       <StatusBar hidden />
 
-      <View className="flex-1 bg-black">
-        {/* サムネイルのページ（横スライドするレイヤー）。
-            動画プレーヤーとコントロール類はこの外側に固定で重ね、横移動の transform も
-            FlatList のセル再レイアウトによる再マウントも受けないようにする */}
-        <AnimatedFlatList<PlayableScrapedItem>
-          ref={listRef}
-          data={items}
-          keyExtractor={keyExtractor}
-          renderItem={renderItem}
-          extraData={extraData}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          showsVerticalScrollIndicator={false}
-          bounces={false}
-          scrollEnabled={total > 1 && !isSliding}
-          getItemLayout={getItemLayout}
-          windowSize={3}
-          initialNumToRender={1}
-          maxToRenderPerBatch={2}
-          removeClippedSubviews={false}
-          initialScrollIndex={currentIndex > 0 ? currentIndex : undefined}
-          scrollEventThrottle={16}
-          onScroll={handleScroll}
-          onScrollBeginDrag={handleScrollBeginDrag}
-          onMomentumScrollBegin={handleMomentumScrollBegin}
-          onMomentumScrollEnd={handleMomentumScrollEnd}
-          onScrollEndDrag={handleScrollEndDrag}
-          onLayout={handleListLayout}
-          contentInsetAdjustmentBehavior="never"
-          style={{ flex: 1 }}
-        />
-
-        {/* アクティブな動画レイヤー。FlatList のセル（仮想化や回転時のレイアウト更新で
-            アンマウントされうる）の外に置いているので、画面を回転しても
-            useVideoPlayer は破棄されず再生位置が維持される。
-            位置はスクロールに合わせて translateX でページと一緒に動かす */}
+      <View className="flex-1">
+        {/* 黒背景。下スワイプに合わせて薄く（不透明度 1 → 0.4 → 閉じるときに 0）する */}
         <Animated.View
           pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width,
-            height,
-            transform: [{ translateX: videoTranslateX }],
-          }}
+          className="absolute inset-0 bg-black"
+          style={{ opacity: dismissBackdropOpacity }}
+        />
+
+        {/* 下スワイプで閉じるレイヤー（サムネイルの横ページ + 動画）。
+            この層にだけ下スワイプの PanResponder を付ける。
+            動画プレーヤーとコントロール類はこの外側に固定で重ね、横移動の transform も
+            FlatList のセル再レイアウトによる再マウントも受けないようにする */}
+        <Animated.View
+          className="flex-1"
+          style={{ transform: [{ translateY: dismissY }, { scale: dismissScale }] }}
+          {...dismissPanResponder.panHandlers}
         >
-          <ActiveSlide
-            key={`${currentItem.id}:${currentItem.mediaUrl}`}
-            item={currentItem}
-            width={width}
-            height={height}
-            onPlayerReady={handlePlayerReady}
-            onPlayerRelease={handlePlayerRelease}
-            onPlayingChange={handlePlayingChange}
-            onTimeUpdate={handleTimeUpdate}
-            onPlayToEnd={handlePlayToEnd}
+          <AnimatedFlatList<PlayableScrapedItem>
+            ref={listRef}
+            data={items}
+            keyExtractor={keyExtractor}
+            renderItem={renderItem}
+            extraData={extraData}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            scrollEnabled={total > 1 && !isSliding}
+            getItemLayout={getItemLayout}
+            windowSize={3}
+            initialNumToRender={1}
+            maxToRenderPerBatch={2}
+            removeClippedSubviews={false}
+            initialScrollIndex={currentIndex > 0 ? currentIndex : undefined}
+            scrollEventThrottle={16}
+            onScroll={handleScroll}
+            onScrollBeginDrag={handleScrollBeginDrag}
+            onMomentumScrollBegin={handleMomentumScrollBegin}
+            onMomentumScrollEnd={handleMomentumScrollEnd}
+            onScrollEndDrag={handleScrollEndDrag}
+            onLayout={handleListLayout}
+            contentInsetAdjustmentBehavior="never"
+            style={{ flex: 1 }}
           />
+
+          {/* アクティブな動画レイヤー。FlatList のセル（仮想化や回転時のレイアウト更新で
+              アンマウントされうる）の外に置いているので、画面を回転しても
+              useVideoPlayer は破棄されず再生位置が維持される。
+              位置はスクロールに合わせて translateX でページと一緒に動かす */}
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width,
+              height,
+              transform: [{ translateX: videoTranslateX }],
+            }}
+          >
+            <ActiveSlide
+              key={`${currentItem.id}:${currentItem.mediaUrl}`}
+              item={currentItem}
+              width={width}
+              height={height}
+              onPlayerReady={handlePlayerReady}
+              onPlayerRelease={handlePlayerRelease}
+              onPlayingChange={handlePlayingChange}
+              onTimeUpdate={handleTimeUpdate}
+              onPlayToEnd={handlePlayToEnd}
+            />
+          </Animated.View>
         </Animated.View>
 
-        {/* Controls（動画のスライドに追従させない固定オーバーレイ） */}
+        {/* Controls（動画のスライドに追従させない固定オーバーレイ）。
+            下スワイプ中は動画と同じ transform で一緒に動かす。
+            下スワイプの PanResponder は下の動画レイヤーにだけ付いているので、
+            ここに重なるスライダーやボタンの操作とは競合しない */}
         <Animated.View
           className="absolute inset-0"
-          style={{ opacity: controlsOpacity }}
+          style={{
+            opacity: controlsOpacity,
+            transform: [{ translateY: dismissY }, { scale: dismissScale }],
+          }}
           pointerEvents={controlsVisible ? "box-none" : "none"}
         >
           {/* 全画面スクリム。中央コントロール群と同じフェードに合わせ、
@@ -1254,9 +1512,10 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
                 glassEffectStyle="regular"
                 isInteractive
                 colorScheme="dark"
-                // ライブラリの動画（ローカルファイル）はダウンロードボタンを出さないため、
-                // 共有ボタン1個ぶんの正方形（他ボタンと同じ w-12）に縮める
-                className={`h-12 ${isLocalItem ? "w-12" : "w-24"} rounded-3xl`}
+                // ホームの検索結果は「ダウンロード＋共有」、ライブラリのローカル動画は
+                // 「共有＋削除」の2ボタンで、どちらも w-24 に揃う
+                // （ローカルなのに削除ハンドラが無い場合だけ共有1個の w-12）
+                className={`h-12 ${!isLocalItem || showDeleteButton ? "w-24" : "w-12"} rounded-3xl`}
               >
                 <View className="flex-1 flex-row">
                   {!isLocalItem && (
@@ -1275,7 +1534,7 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
 
                   <Pressable
                     onPress={handleShare}
-                    disabled={sharing || downloading}
+                    disabled={sharing || downloading || deleting}
                     className="flex-1 items-center justify-center"
                   >
                     {sharing ? (
@@ -1284,6 +1543,22 @@ export function VideoPlayerModal({ items, index, onIndexChange, onClose }: Props
                       <Icon name="square.and.arrow.up" size={18} />
                     )}
                   </Pressable>
+
+                  {showDeleteButton && (
+                    <Pressable
+                      onPress={handleDelete}
+                      disabled={deleting || sharing || downloading}
+                      accessibilityRole="button"
+                      accessibilityLabel="ライブラリから削除"
+                      className="flex-1 items-center justify-center"
+                    >
+                      {deleting ? (
+                        <ActivityIndicator color={DESTRUCTIVE_RED} />
+                      ) : (
+                        <Icon name="trash" size={18} color={DESTRUCTIVE_RED} />
+                      )}
+                    </Pressable>
+                  )}
                 </View>
               </GlassView>
             </View>
