@@ -33,9 +33,11 @@ import {
   navigationTitle,
   presentationDetents,
   presentationDragIndicator,
+  progressViewStyle,
   scaleEffect,
   scrollContentBackground,
   shapes,
+  tint,
   type PresentationDetent,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
@@ -269,9 +271,16 @@ export function DownloadQueueButton({ variant = 'standalone' }: Props = {}) {
                                   accessibilityLabel('待機中のダウンロードをキャンセル'),
                                 ]}
                               >
-                                <Image
-                                  systemName="clock"
-                                  color={PlatformColor('secondaryLabel')}
+                                {/* 不確定インジケータ。regular は約20ptで、
+                                    他のアイコン（@expo/ui の Image は既定で 24pt フォント）と同じ
+                                    24pt の枠に中央揃えで収め、行の高さや右端の位置を揃える */}
+                                <ProgressView
+                                  modifiers={[
+                                    progressViewStyle('circular'),
+                                    controlSize('regular'),
+                                    frame({ width: 24, height: 24, alignment: 'center' }),
+                                    tint(PlatformColor('secondaryLabel')),
+                                  ]}
                                 />
                               </Button>
                             ) : item.status === 'completed' ? (
