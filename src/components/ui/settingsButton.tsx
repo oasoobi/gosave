@@ -376,7 +376,7 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
                       <Image systemName="arrow.up.right" color="label" size={14}></Image>
                     </HStack>
                   </Link>
-                  <Link destination="https://static.oasobi.me/imbitch/privacy" modifiers={[foregroundStyle(PlatformColor("label"))]}>
+                  <Link destination="https://x.com/oasoby" modifiers={[foregroundStyle(PlatformColor("label"))]}>
                     <HStack spacing={8}>
                       <Label title="開発者のX"/>
                       <Spacer/>
