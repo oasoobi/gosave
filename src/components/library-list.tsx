@@ -20,6 +20,7 @@ import {
   onAppear,
   onDisappear,
   onTapGesture,
+  opacity,
   padding,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
@@ -27,6 +28,7 @@ import { Image } from "expo-image";
 import { VideoView, useVideoPlayer } from "expo-video";
 import React, { memo, useCallback, useMemo, useState } from "react";
 import {
+  LayoutChangeEvent,
   StyleSheet,
   useColorScheme,
   useWindowDimensions,
@@ -45,14 +47,18 @@ import { getCachedThumbnail } from "@/lib/video-thumbnail-queue";
 type Modifiers = ReturnType<typeof font>[];
 type Size = { width: number; height: number };
 
-const THUMBNAIL_SIZE = 64;
-const ROW_ESTIMATED_HEIGHT = 84;
-const ROW_SPACING = 8;
+// リスト行はホームの結果一覧（results-list.tsx）と同じ寸法・余白に揃える
+const THUMBNAIL_SIZE = 56;
+const ROW_ESTIMATED_HEIGHT = 80;
+const LIST_ROW_GAP = 8;
 const OVERSCAN = 3;
 
-// タイル表示（結果一覧と同じ 2 列グリッド）
+// タイル表示（ホームの結果一覧と同じ 2 列グリッド）
 const GRID_GAP = 8;
-const GRID_ROW_SPACING = 16;
+const GRID_ROW_SPACING = 0;
+const GRID_ROW_GAP = 8;
+const TILE_PADDING = 8;
+const GRID_SIDE_MARGIN = 0;
 const CONTENT_WIDTH_RATIO = 0.94;
 
 // コンテキストメニューのプレビュー（動画のミニプレビュー）のサイズ。
@@ -76,6 +82,22 @@ const ROOT_FRAME = [
 ];
 const SCROLL_MODIFIERS = [frame({ maxWidth: Infinity, maxHeight: Infinity })];
 const ROW_TEXT_COLUMN = [frame({ maxWidth: Infinity, alignment: "leading" })];
+const LIST_ROW_STATIC = [
+  padding({ horizontal: 8, vertical: 8 }),
+  frame({ maxWidth: Infinity, alignment: "leading" }),
+];
+const GRID_ROW_STATIC = [
+  padding({ bottom: GRID_ROW_GAP }),
+  frame({ maxWidth: Infinity, alignment: "center" }),
+];
+
+// ホームの ItemThumbnail と同じ式で選択バッジの大きさを決める
+function selectionBadgeSize(size: Size): number {
+  return Math.min(
+    28,
+    Math.max(18, Math.round(Math.min(size.width, size.height) * 0.32)),
+  );
+}
 
 function formatEntryMeta(entry: LibraryEntry): string {
   const parts: string[] = [];
@@ -315,7 +337,6 @@ type LibraryRowProps = {
   previewOpen: boolean;
   selectionMode: boolean;
   selected: boolean;
-  baseBackground: string;
   highlightColor: string;
   titleModifiers: Modifiers;
   metaModifiers: Modifiers;
@@ -333,7 +354,6 @@ const LibraryRow = memo(function LibraryRow({
   previewOpen,
   selectionMode,
   selected,
-  baseBackground,
   highlightColor,
   titleModifiers,
   metaModifiers,
@@ -349,26 +369,23 @@ const LibraryRow = memo(function LibraryRow({
     localUri,
   );
   const meta = formatEntryMeta(entry);
+  const badgeSize = selectionBadgeSize({
+    width: THUMBNAIL_SIZE,
+    height: THUMBNAIL_SIZE,
+  });
 
+  // ホームの ListRow と同じ modifiers（常時のカード背景はなし、選択中だけハイライト）
   const rowModifiers = useMemo(
     () => [
-      padding({ all: 10 }),
-      frame({ maxWidth: Infinity, alignment: "leading" }),
-      background(
-        selectionMode && selected ? highlightColor : baseBackground,
-        shapes.roundedRectangle({ cornerRadius: 16 }),
-      ),
+      ...LIST_ROW_STATIC,
+      ...(selectionMode && selected
+        ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 14 }))]
+        : []),
+      padding({ bottom: LIST_ROW_GAP }),
       contentShape(shapes.rectangle()),
       onTapGesture(() => onPress(entry)),
     ],
-    [
-      baseBackground,
-      highlightColor,
-      selectionMode,
-      selected,
-      onPress,
-      entry,
-    ],
+    [highlightColor, selectionMode, selected, onPress, entry],
   );
 
   const content = (
@@ -393,7 +410,9 @@ const LibraryRow = memo(function LibraryRow({
           ) : (
             <View style={styles.thumbnailPlaceholder} />
           )}
-          {selectionMode ? <SelectionBadge selected={selected} size={20} /> : null}
+          {selectionMode ? (
+            <SelectionBadge selected={selected} size={badgeSize} />
+          ) : null}
         </View>
       </RNHostView>
 
@@ -474,11 +493,19 @@ const LibraryTile = memo(function LibraryTile({
   );
   const meta = formatEntryMeta(entry);
 
+  // ホームの GridTile と同じく、タイル幅の内側に 8px の余白を取った寸法を使う
+  const thumbSize = useMemo<Size>(() => {
+    const width = tileSize.width - TILE_PADDING * 2;
+    return { width, height: Math.round((width * 9) / 16) };
+  }, [tileSize.width]);
+  const badgeSize = selectionBadgeSize(thumbSize);
+
   const tileModifiers = useMemo(
     () => [
+      padding({ all: TILE_PADDING }), // background より前に置く（ホームと同じ）
       frame({ width: tileSize.width, alignment: "leading" }),
       ...(selectionMode && selected
-        ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 18 }))]
+        ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 16 }))]
         : []),
       contentShape(shapes.rectangle()),
       onTapGesture(() => onPress(entry)),
@@ -493,7 +520,7 @@ const LibraryTile = memo(function LibraryTile({
           pointerEvents="none"
           style={[
             styles.tileThumbClip,
-            { width: tileSize.width, height: tileSize.height },
+            { width: thumbSize.width, height: thumbSize.height },
           ]}
         >
           {entry.thumbnailUrl ? (
@@ -507,19 +534,21 @@ const LibraryTile = memo(function LibraryTile({
           ) : localUri ? (
             <VideoThumbnail
               uri={localUri}
-              width={tileSize.width}
-              height={tileSize.height}
+              width={thumbSize.width}
+              height={thumbSize.height}
               onGenerated={handleGenerated}
             />
           ) : (
             <View
               style={[
                 styles.thumbnailPlaceholder,
-                { width: tileSize.width, height: tileSize.height },
+                { width: thumbSize.width, height: thumbSize.height },
               ]}
             />
           )}
-          {selectionMode ? <SelectionBadge selected={selected} size={26} /> : null}
+          {selectionMode ? (
+            <SelectionBadge selected={selected} size={badgeSize} />
+          ) : null}
         </View>
       </RNHostView>
 
@@ -599,7 +628,7 @@ const LibraryGridRow = memo(function LibraryGridRow({
   );
 
   return (
-    <HStack alignment="top" spacing={GRID_GAP}>
+    <HStack alignment="top" spacing={GRID_GAP} modifiers={GRID_ROW_STATIC}>
       {entries.map(({ key, entry }) => (
         <LibraryTile
           key={key}
@@ -714,9 +743,11 @@ export function LibraryList({
     [closePreview, onDelete],
   );
 
+  // 文字はホームの results-list.tsx と同じ組み合わせに揃える
+  // （タイトル: リスト16/medium・タイル13/medium、サブ: 12/本文色60%）
   const titleModifiers = useMemo<Modifiers>(
     () => [
-      font({ size: 16, weight: "semibold" }),
+      font({ size: 16, weight: "medium" }),
       foregroundStyle(theme.text),
       lineLimit(2),
     ],
@@ -725,16 +756,17 @@ export function LibraryList({
 
   const metaModifiers = useMemo<Modifiers>(
     () => [
-      font({ size: 14, weight: "medium" }),
-      foregroundStyle(theme.textSecondary),
+      font({ size: 12 }),
+      foregroundStyle(theme.text),
+      opacity(0.6),
       lineLimit(1),
     ],
-    [theme.textSecondary],
+    [theme.text],
   );
 
   const tileTitleModifiers = useMemo<Modifiers>(
     () => [
-      font({ size: 14, weight: "medium" }),
+      font({ size: 13, weight: "medium" }),
       foregroundStyle(theme.text),
       lineLimit(2),
     ],
@@ -743,11 +775,12 @@ export function LibraryList({
 
   const tileMetaModifiers = useMemo<Modifiers>(
     () => [
-      font({ size: 12, weight: "medium" }),
-      foregroundStyle(theme.textSecondary),
+      font({ size: 12 }),
+      foregroundStyle(theme.text),
+      opacity(0.6),
       lineLimit(1),
     ],
-    [theme.textSecondary],
+    [theme.text],
   );
 
   const decoratedEntries = useMemo<Entry[]>(
@@ -755,10 +788,20 @@ export function LibraryList({
     [entries],
   );
 
+  // ホームと同じく、実際のコンテナ幅を測ってタイル寸法を出す
+  const [contentWidth, setContentWidth] = useState(
+    windowWidth * CONTENT_WIDTH_RATIO,
+  );
+  const onContentLayout = useCallback((e: LayoutChangeEvent) => {
+    setContentWidth(e.nativeEvent.layout.width);
+  }, []);
+
   const tileSize = useMemo<Size>(() => {
-    const width = Math.floor((windowWidth * CONTENT_WIDTH_RATIO - GRID_GAP) / 2);
+    const width = Math.floor(
+      (contentWidth - GRID_GAP - GRID_SIDE_MARGIN * 2) / 2,
+    );
     return { width, height: Math.round((width * 9) / 16) };
-  }, [windowWidth]);
+  }, [contentWidth]);
 
   const gridRows = useMemo<GridRow[]>(() => {
     const rows: GridRow[] = [];
@@ -770,7 +813,7 @@ export function LibraryList({
   }, [decoratedEntries]);
 
   const lazyStackModifiers = useMemo(
-    () => [padding({ top: 8, bottom: bottomInset })],
+    () => [padding({ top: 4, bottom: bottomInset })],
     [bottomInset],
   );
 
@@ -782,7 +825,6 @@ export function LibraryList({
         previewOpen={previewEntryId === item.entry.id}
         selectionMode={selectionMode}
         selected={selectionMode && selectedIds.has(item.entry.id)}
-        baseBackground={theme.backgroundElement}
         highlightColor={theme.backgroundSelected}
         titleModifiers={titleModifiers}
         metaModifiers={metaModifiers}
@@ -798,7 +840,6 @@ export function LibraryList({
       previewEntryId,
       selectionMode,
       selectedIds,
-      theme.backgroundElement,
       theme.backgroundSelected,
       titleModifiers,
       metaModifiers,
@@ -848,16 +889,16 @@ export function LibraryList({
   );
 
   return (
-    <View className="mt-2 w-[94%] flex-1">
+    <View className="mt-2 w-[94%] flex-1" onLayout={onContentLayout}>
       <Host
         colorScheme={colorScheme === "dark" ? "dark" : "light"}
         style={{ flex: 1, width: "100%" }}
       >
         <VStack alignment="leading" spacing={0} modifiers={ROOT_FRAME}>
-          <ScrollView showsIndicators={false} modifiers={SCROLL_MODIFIERS}>
+          <ScrollView modifiers={SCROLL_MODIFIERS}>
             <LazyVStack
               alignment="leading"
-              spacing={viewMode === "grid" ? GRID_ROW_SPACING : ROW_SPACING}
+              spacing={viewMode === "grid" ? GRID_ROW_SPACING : 0}
               modifiers={lazyStackModifiers}
             >
               {viewMode === "grid" ? (
@@ -865,7 +906,7 @@ export function LibraryList({
                   key="grid"
                   data={gridRows}
                   keyExtractor={gridRowKeyExtractor}
-                  estimatedItemSize={tileSize.height + 60}
+                  estimatedItemSize={tileSize.height + 60 + GRID_ROW_GAP}
                   overscanCount={OVERSCAN}
                 >
                   {renderGridRow}
@@ -893,12 +934,12 @@ const styles = StyleSheet.create({
   thumbnailClip: {
     width: THUMBNAIL_SIZE,
     height: THUMBNAIL_SIZE,
-    borderRadius: 12,
+    borderRadius: 8,
     overflow: "hidden",
     backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
   },
   tileThumbClip: {
-    borderRadius: 14,
+    borderRadius: 16,
     overflow: "hidden",
     backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
   },
