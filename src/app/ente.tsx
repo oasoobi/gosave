@@ -453,17 +453,17 @@ export default function LibraryScreen() {
   const menuActions = useMemo<CollectionMenuAction[]>(
     () => [
       {
-        key: 'save-all-photos',
-        label: 'すべて写真アプリに保存',
-        systemImage: 'square.and.arrow.down',
-        onPress: handleMenuSaveAllToPhotos,
-        disabled: entries.length === 0 || bulkBusy,
-      },
-      {
         key: 'select',
         label: '選択',
         systemImage: 'checkmark.circle',
         onPress: enterSelectionMode,
+        disabled: entries.length === 0 || bulkBusy,
+      },
+      {
+        key: 'save-all-photos',
+        label: 'すべて写真アプリに保存',
+        systemImage: 'square.and.arrow.down',
+        onPress: handleMenuSaveAllToPhotos,
         disabled: entries.length === 0 || bulkBusy,
       },
     ],
