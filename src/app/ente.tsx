@@ -50,6 +50,10 @@ import {
   type MultiShareProgressState,
 } from '@/lib/multi-share-rules';
 import { getShareVideoExtension } from '@/lib/share-filename';
+import {
+  getIndexAfterDelete,
+  type PlayableScrapedItem,
+} from '@/lib/swipe-navigation';
 
 export default function LibraryScreen() {
   const safeAreaInsets = useSafeAreaInsets();
@@ -75,18 +79,20 @@ export default function LibraryScreen() {
   const entryIds = useMemo(() => entries.map((entry) => entry.id), [entries]);
   const allSelected = areAllSelected(selectedIds, entryIds);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<LibraryEntry[] | null> => {
     const requestId = ++loadRequestRef.current;
 
     try {
       const loaded = await loadLibraryEntries();
-      if (requestId !== loadRequestRef.current) return;
+      if (requestId !== loadRequestRef.current) return null;
       setEntries(loaded);
       setError(null);
+      return loaded;
     } catch (e) {
-      if (requestId !== loadRequestRef.current) return;
+      if (requestId !== loadRequestRef.current) return null;
       console.error('Failed to load library:', e);
       setError('ライブラリを読み込めませんでした。');
+      return null;
     } finally {
       if (requestId === loadRequestRef.current) {
         setLoading(false);
@@ -140,6 +146,26 @@ export default function LibraryScreen() {
     setSelectedIndex(null);
     void reload();
   }, [reload]);
+
+  // プレイヤーの「ライブラリから削除」ボタンから呼ばれる。
+  // 開いている動画の実ファイルと index.json のエントリを削除し、一覧を再読み込みして
+  // プレイヤーの選択位置も合わせる（失敗時は例外を投げ、プレイヤー側がエラー表示する）。
+  const handleDeleteFromPlayer = useCallback(
+    async (item: PlayableScrapedItem) => {
+      await removeLibraryEntry(item.id);
+      const loaded = await reload();
+      if (!loaded) return;
+      const remainingCount = loaded.length;
+      setSelectedIndex((prev) => {
+        if (prev === null) return prev;
+        // 最後の1本だった場合は null にしてプレイヤーを閉じる
+        if (remainingCount <= 0) return null;
+        // 削除した位置に次の動画が繰り上がる。末尾なら1つ前に寄せる
+        return getIndexAfterDelete(prev, remainingCount + 1);
+      });
+    },
+    [reload],
+  );
 
   // ----------------------------------------
   // 複数選択モード
@@ -595,6 +621,7 @@ export default function LibraryScreen() {
           index={selectedIndex}
           onIndexChange={setSelectedIndex}
           onClose={handleClosePlayer}
+          onDeleteItem={handleDeleteFromPlayer}
         />
       )}
     </ThemedView>
