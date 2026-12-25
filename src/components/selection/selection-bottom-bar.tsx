@@ -5,18 +5,17 @@ import {
 } from "expo-glass-effect";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import React from "react";
-import {
-  Platform,
-  PlatformColor,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { Platform, PlatformColor, Pressable, View } from "react-native";
+import { styled } from "react-native-css";
+
+const StyledGlassView = styled(GlassView, { className: "style" });
 
 const hasGlass =
   Platform.OS === "ios" &&
   isLiquidGlassAvailable() &&
   isGlassEffectAPIAvailable();
+
+const CAPSULE = "h-[48px] w-[84px] flex-row items-center rounded-full px-[6px]";
 
 export type SelectionBarAction = {
   key: string;
@@ -40,9 +39,6 @@ type Props = {
 export function SelectionBottomBar({ actions, bottom }: Props) {
   const buttons = actions.map((action) => {
     const isDisabled = action.disabled ?? false;
-    const tint = action.destructive
-      ? PlatformColor("systemRed")
-      : PlatformColor("label");
 
     return (
       <Pressable
@@ -53,73 +49,35 @@ export function SelectionBottomBar({ actions, bottom }: Props) {
         accessibilityRole="button"
         accessibilityLabel={action.label}
         accessibilityState={{ disabled: isDisabled }}
-        style={({ pressed }) => [
-          styles.actionButton,
-          isDisabled && styles.dim,
-          pressed && !isDisabled && styles.pressed,
-        ]}
+        className={`h-[48px] flex-1 items-center justify-center ${
+          isDisabled ? "opacity-35" : "active:opacity-55"
+        }`}
       >
         <SymbolView
           name={action.icon}
-          size={22}
+          size={16}
           weight="medium"
-          tintColor={tint}
+          tintColor={PlatformColor(action.destructive ? "systemRed" : "label")}
           resizeMode="scaleAspectFit"
-          style={styles.actionIcon}
+          style={{ width: 24, height: 24 }}
         />
       </Pressable>
     );
   });
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { bottom }]}>
+    <View
+      pointerEvents="box-none"
+      className="absolute left-4 right-4 items-start"
+      style={{ bottom }}
+    >
       {hasGlass ? (
-        <GlassView
-          glassEffectStyle="regular"
-          isInteractive
-          style={styles.capsule}
-        >
+        <StyledGlassView glassEffectStyle="regular" isInteractive className={CAPSULE}>
           {buttons}
-        </GlassView>
+        </StyledGlassView>
       ) : (
-        <View style={[styles.capsule, styles.capsuleFallback]}>{buttons}</View>
+        <View className={`${CAPSULE} bg-[#78788052]`}>{buttons}</View>
       )}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    alignItems: "flex-start",
-  },
-  capsule: {
-    height: 56,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 6,
-    borderRadius: 28,
-  },
-  capsuleFallback: {
-    backgroundColor: "rgba(120,120,128,0.32)",
-  },
-  actionButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionIcon: {
-    width: 24,
-    height: 24,
-  },
-  pressed: {
-    opacity: 0.55,
-  },
-  dim: {
-    opacity: 0.35,
-  },
-});

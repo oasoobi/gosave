@@ -94,7 +94,7 @@ export function formatSelectedCount(count: number): string {
 
 /** 左上の全選択ピルのラベル。全件選択中は「解除」。 */
 export function getSelectAllLabel(allSelected: boolean): string {
-  return allSelected ? "解除" : "すべて選択";
+  return allSelected ? "すべてを選択解除" : "すべて選択";
 }
 
 /** 共有の進捗表示（例: "共有 2/3"）。 */

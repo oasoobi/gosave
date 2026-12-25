@@ -245,19 +245,19 @@ export default function HomeScreen() {
   const menuActions = useMemo<CollectionMenuAction[]>(
     () => [
       {
-        key: "bulk-download",
-        label: "一括ダウンロード",
-        systemImage: "arrow.down.circle",
-        onPress: handleMenuBulkDownload,
-        disabled: items.length === 0,
-      },
-      {
         key: "select",
         label: "選択",
         systemImage: "checkmark.circle",
         onPress: enterSelectionMode,
         disabled: items.length === 0,
       },
+      {
+        key: "bulk-download",
+        label: "一括ダウンロード",
+        systemImage: "arrow.down.circle",
+        onPress: handleMenuBulkDownload,
+        disabled: items.length === 0,
+      }
     ],
     [enterSelectionMode, handleMenuBulkDownload, items.length],
   );
@@ -273,7 +273,7 @@ export default function HomeScreen() {
       },
       {
         key: "download",
-        icon: "arrow.down.circle",
+        icon: "arrow.down.to.line",
         label: "選択した動画をダウンロード",
         onPress: handleDownloadSelected,
         disabled: selectedIds.size === 0 || sharing,

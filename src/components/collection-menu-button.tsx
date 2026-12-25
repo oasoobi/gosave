@@ -1,10 +1,14 @@
 import {
   Button,
+  ControlGroup,
   Divider,
   Host,
+  HStack,
+  Image,
   Label,
   Menu,
   Picker,
+  Text,
 } from "@expo/ui/swift-ui";
 import {
   buttonBorderShape,
@@ -14,6 +18,7 @@ import {
   foregroundStyle,
   labelsHidden,
   labelStyle,
+  padding,
   pickerStyle,
   tag,
 } from "@expo/ui/swift-ui/modifiers";
@@ -22,6 +27,8 @@ import React from "react";
 import { PlatformColor } from "react-native";
 
 import { isViewMode, type ViewMode } from "@/lib/multi-select";
+
+import { useAssets } from "expo-asset";
 
 export type CollectionMenuAction = {
   key: string;
@@ -42,8 +49,9 @@ const TRIGGER_MODIFIERS = [
   labelStyle("iconOnly"),
   buttonBorderShape("circle"),
   buttonStyle("glass"),
-  font({ size: 20 }),
   foregroundStyle(PlatformColor("label")),
+  font({ size: 20 }),
+    padding({vertical: 2, horizontal: 2})
 ];
 
 /**
@@ -56,33 +64,35 @@ export function CollectionMenuButton({
   onViewModeChange,
   actions,
 }: Props) {
+
+  const [assets] = useAssets([
+    require("../../assets/icons/list-on.png"),
+    require("../../assets/icons/list-off.png"),
+    require("../../assets/icons/grid-on.png"),
+    require("../../assets/icons/grid-off.png"),
+  ]);
+
   return (
     <Host matchContents>
       <Menu
         label="表示と操作"
-        systemImage="line.3.horizontal.decrease"
+        systemImage="ellipsis"
         modifiers={TRIGGER_MODIFIERS}
       >
-        <Picker
-          label="表示"
-          selection={viewMode}
-          onSelectionChange={(value) => {
-            if (isViewMode(value)) onViewModeChange(value);
-          }}
-          modifiers={[pickerStyle("palette"), labelsHidden()]}
-        >
-          <Label
-            title="リスト表示"
-            systemImage="list.bullet"
-            modifiers={[tag("list")]}
-          />
-          <Label
-            title="タイル表示"
-            systemImage="square.grid.2x2"
-            modifiers={[tag("grid")]}
-          />
-        </Picker>
-
+        <ControlGroup>
+          {assets && (
+            <>
+              <Button onPress={() => onViewModeChange("list")}>
+                <Image uiImage={assets[viewMode === "list" ? 0 : 1].localUri!} />
+                <Text>リスト表示</Text>
+              </Button>
+              <Button onPress={() => onViewModeChange("grid")}>
+                <Image uiImage={assets[viewMode === "grid" ? 2 : 3].localUri!} />
+                <Text>グリッド</Text>
+              </Button>
+            </>
+          )}
+        </ControlGroup>
         <Divider />
 
         {actions.map((action) => (

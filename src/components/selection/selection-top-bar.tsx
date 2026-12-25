@@ -4,18 +4,14 @@ import {
   isLiquidGlassAvailable,
 } from "expo-glass-effect";
 import { SymbolView } from "expo-symbols";
+import { styled } from "react-native-css";
 import React from "react";
-import {
-  Platform,
-  PlatformColor,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
 import { formatSelectedCount, getSelectAllLabel } from "@/lib/multi-select";
+
+const StyledGlassView = styled(GlassView, { className: "style" });
 
 const hasGlass =
   Platform.OS === "ios" &&
@@ -45,125 +41,60 @@ export function SelectionTopBar({
 }: Props) {
   const theme = useTheme();
   const selectAllLabel = getSelectAllLabel(allSelected);
+  const dim = disabled ? "opacity-40" : "";
 
-  const pillText = (
-    <Text style={[styles.pillText, { color: theme.text }]}>{selectAllLabel}</Text>
+  const selectAllButton = (
+    <Pressable
+      onPress={onToggleSelectAll}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={selectAllLabel}
+      accessibilityState={{ disabled }}
+      className={`h-11 items-center justify-center rounded-full px-4 ${
+        hasGlass ? "" : "bg-[#78788047] active:opacity-60"
+      } ${dim}`}
+    >
+      <Text className="text-[15px] font-medium" style={{ color: theme.text }}>
+        {selectAllLabel}
+      </Text>
+    </Pressable>
   );
 
   return (
-    <View style={[styles.container, { paddingTop: topInset + 8 }]}>
-      <View style={styles.row}>
-        <Pressable
-          onPress={onToggleSelectAll}
-          disabled={disabled}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={selectAllLabel}
-          accessibilityState={{ disabled }}
-          style={({ pressed }) => [
-            disabled && styles.dim,
-            !hasGlass && pressed && styles.pressed,
-          ]}
-        >
-          {hasGlass ? (
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              pointerEvents="none"
-              style={styles.pill}
-            >
-              {pillText}
-            </GlassView>
-          ) : (
-            <View style={[styles.pill, styles.pillFallback]}>{pillText}</View>
-          )}
-        </Pressable>
+    <View className="w-full px-4 pb-2" style={{ paddingTop: topInset + 8 }}>
+      <View className="h-11 flex-row items-center justify-between">
+        {hasGlass ? (
+          <StyledGlassView glassEffectStyle="regular" isInteractive className="rounded-full">
+            {selectAllButton}
+          </StyledGlassView>
+        ) : (
+          selectAllButton
+        )}
 
-        <View pointerEvents="none" style={styles.center}>
-          <Text style={[styles.countText, { color: theme.text }]}>
+        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+          <Text className="text-[17px] font-semibold" style={{ color: theme.text }}>
             {formatSelectedCount(selectedCount)}
           </Text>
         </View>
 
-        <Pressable
-          onPress={onDone}
-          disabled={disabled}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="選択を完了"
-          accessibilityState={{ disabled }}
-          style={({ pressed }) => [
-            disabled && styles.dim,
-            pressed && styles.pressed,
-          ]}
+        <StyledGlassView
+          glassEffectStyle="regular"
+          tintColor="#0A84FF"
+          isInteractive
+          className={`h-10 w-10 rounded-full ${hasGlass ? "" : "bg-[#0A84FF]"}`}
         >
-          <View style={styles.doneButton}>
-            <SymbolView
-              name="checkmark"
-              size={20}
-              weight="semibold"
-              tintColor="#FFFFFF"
-              resizeMode="scaleAspectFit"
-              style={{ width: 20, height: 20 }}
-            />
-          </View>
-        </Pressable>
+          <Pressable
+            onPress={onDone}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel="選択を完了"
+            accessibilityState={{ disabled }}
+            className={`h-10 w-10 items-center justify-center ${dim}`}
+          >
+            <SymbolView name="checkmark" size={20} weight="semibold" tintColor="#FFFFFF" />
+          </Pressable>
+        </StyledGlassView>
       </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    width: "100%",
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  row: {
-    height: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  pill: {
-    height: 38,
-    paddingHorizontal: 16,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pillFallback: {
-    backgroundColor: "rgba(120,120,128,0.28)",
-  },
-  pillText: {
-    fontSize: 15,
-    fontWeight: "500",
-  },
-  center: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  countText: {
-    fontSize: 17,
-    fontWeight: "600",
-  },
-  doneButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: PlatformColor("systemBlue"),
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pressed: {
-    opacity: 0.65,
-  },
-  dim: {
-    opacity: 0.4,
-  },
-});

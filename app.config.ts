@@ -18,4 +18,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     branch: process.env.GIT_BRANCH || git('rev-parse --abbrev-ref HEAD'),
     commit: (process.env.GIT_COMMIT || git('rev-parse HEAD')).slice(0, 7),
   },
+  plugins: [
+    "expo-asset"
+  ]
 });

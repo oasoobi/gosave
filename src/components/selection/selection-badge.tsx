@@ -1,4 +1,5 @@
-import { SymbolView } from "expo-symbols";
+import { Host, Image } from "@expo/ui/swift-ui";
+import { frame, glassEffect, padding } from "@expo/ui/swift-ui/modifiers";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -8,33 +9,32 @@ type Props = {
 };
 
 /**
- * 複数選択モードのアイテムに重ねる選択丸バッジ。
- * 未選択: 白い枠の丸、選択中: 青い丸に白チェック。
- * 親の View（relative）の中で bottom-center に絶対配置される。
+ * 複数選択モードのアイテムに重ねる選択丸バッジ(リキッドガラス)。
+ * 未選択: 透明なガラスの丸、選択中: 青いガラスに白チェック。
+ * 親の View(relative)の中で bottom-center に絶対配置される。
  */
 export function SelectionBadge({ selected, size = 22 }: Props) {
-  const iconSize = Math.round(size * 0.58);
+  const iconSize = Math.round(size * 0.5);
 
   return (
     <View pointerEvents="none" style={styles.row}>
-      <View
-        style={[
-          styles.badge,
-          { width: size, height: size, borderRadius: size / 2 },
-          selected ? styles.selected : styles.idle,
-        ]}
-      >
-        {selected ? (
-          <SymbolView
-            name="checkmark"
-            size={iconSize}
-            weight="bold"
-            tintColor="#FFFFFF"
-            resizeMode="scaleAspectFit"
-            style={{ width: iconSize, height: iconSize }}
-          />
-        ) : null}
-      </View>
+      <Host style={{ width: size, height: size }}>
+        <Image
+          systemName="checkmark"
+          size={iconSize}
+          color={selected ? "#FFFFFF" : "#FFFFFF00"}
+          modifiers={[
+            frame({ width: size, height: size }),
+            glassEffect({
+              glass: {
+                variant: selected ? "regular" : "clear",
+                tint: selected ? "#0A84FF" : "#00000047",
+              },
+              shape: "circle",
+            }),
+          ]}
+        />
+      </Host>
     </View>
   );
 }
@@ -46,17 +46,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 4,
     alignItems: "center",
-  },
-  badge: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  idle: {
-    backgroundColor: "rgba(0,0,0,0.28)",
-    borderWidth: 1.5,
-    borderColor: "#FFFFFF",
-  },
-  selected: {
-    backgroundColor: "#0A84FF",
+    padding: 4
   },
 });

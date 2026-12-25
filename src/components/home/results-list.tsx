@@ -20,9 +20,10 @@ import {
   scrollDismissesKeyboard,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
-import React, { memo, useCallback, useMemo } from "react";
+import React, { memo, useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  LayoutChangeEvent,
   View,
   useColorScheme,
   useWindowDimensions,
@@ -40,19 +41,28 @@ type GridRow = { key: string; entries: Entry[] };
 type Modifiers = ReturnType<typeof font>[];
 
 const GRID_GAP = 8;
-const GRID_ROW_SPACING = 16;
 const CONTENT_WIDTH_RATIO = 0.94;
 const LIST_THUMB_SIZE: Size = { width: 56, height: 56 };
 const LIST_ROW_ESTIMATED_HEIGHT = 76;
 const OVERSCAN = 3;
+const TILE_PADDING = 8;
+const GRID_SIDE_MARGIN = 0;
+const GRID_ROW_SPACING = 0;   // 0のまま
+const GRID_ROW_GAP = 8;      // 追加(好みで調整)
+const LIST_ROW_GAP = 8;
+
+const GRID_ROW_STATIC = [
+  padding({ bottom: GRID_ROW_GAP }),
+  frame({ maxWidth: Infinity, alignment: "center" }),
+];
 
 // ---- 静的 modifiers(モジュール外) ----
 const LIST_ROW_STATIC = [
-  padding({ vertical: 8 }),
+  padding({ horizontal: 8, vertical: 8 }),
   frame({ maxWidth: Infinity, alignment: "leading" }),
 ];
 const LIST_TEXT_COLUMN = [frame({ maxWidth: Infinity, alignment: "leading" })];
-const HEADER_PADDING = [padding({ bottom: 6 })];
+const HEADER_PADDING = [padding({ bottom: 6, horizontal: 8 })];
 const ROOT_FRAME = [
   frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: "top" }),
 ];
@@ -105,6 +115,7 @@ const ListRow = memo(
         ...(selectionMode && selected
           ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 14 }))]
           : []),
+        padding({ bottom: LIST_ROW_GAP }),
         contentShape(shapes.rectangle()),
         onTapGesture(() => onPress(item)),
       ],
@@ -163,7 +174,7 @@ const GridRowView = memo(
       [tileSize.width]
     );
     return (
-      <HStack alignment="top" spacing={GRID_GAP}>
+      <HStack alignment="top" spacing={GRID_GAP} modifiers={GRID_ROW_STATIC}>
         {entries.map((e) => (
           <GridTile
             key={e.key}
@@ -210,8 +221,14 @@ const GridTile = memo(function GridTile({
   onPress,
   titleModifiers,
 }: GridTileProps) {
+  const thumbSize = useMemo<Size>(() => {
+    const width = tileSize.width - TILE_PADDING * 2;
+    return { width, height: Math.round((width * 9) / 16) };
+  }, [tileSize.width]);
+
   const tileModifiers = useMemo(
     () => [
+      padding({ all: TILE_PADDING }), // background より前に置く
       frame({ width: tileSize.width, alignment: "leading" }),
       ...(selectionMode && selected
         ? [background(highlightColor, shapes.roundedRectangle({ cornerRadius: 16 }))]
@@ -225,8 +242,8 @@ const GridTile = memo(function GridTile({
     <VStack alignment="leading" spacing={6} modifiers={tileModifiers}>
       <ItemThumbnail
         item={item}
-        size={tileSize}
-        radius={14}
+        size={thumbSize}
+        radius={16}
         selectionMode={selectionMode}
         selected={selected}
       />
@@ -268,10 +285,19 @@ export function ResultsList({
 
   const entries = useMemo(() => assignKeys(items), [items]);
 
+  const [contentWidth, setContentWidth] = useState(
+    windowWidth * CONTENT_WIDTH_RATIO
+  );
+  const onContentLayout = useCallback((e: LayoutChangeEvent) => {
+    setContentWidth(e.nativeEvent.layout.width);
+  }, []);
+
   const tileSize = useMemo<Size>(() => {
-    const width = Math.floor((windowWidth * CONTENT_WIDTH_RATIO - GRID_GAP) / 2);
+    const width = Math.floor(
+      (contentWidth - GRID_GAP - GRID_SIDE_MARGIN * 2) / 2
+    );
     return { width, height: Math.round((width * 9) / 16) };
-  }, [windowWidth]);
+  }, [contentWidth]);
 
   const gridRows = useMemo<GridRow[]>(() => {
     const rows: GridRow[] = [];
@@ -358,7 +384,7 @@ export function ResultsList({
   );
 
   return (
-    <View className="mt-2 w-[94%] flex-1">
+    <View className="mt-2 w-[94%] flex-1" onLayout={onContentLayout}>
       {loading && (
         <View className="py-2">
           <ActivityIndicator />
@@ -391,7 +417,7 @@ export function ResultsList({
                     key="grid"
                     data={gridRows}
                     keyExtractor={gridRowKeyExtractor}
-                    estimatedItemSize={tileSize.height + 52}
+                    estimatedItemSize={tileSize.height + 52 + GRID_ROW_GAP}
                     overscanCount={OVERSCAN}
                   >
                     {renderGridRow}
