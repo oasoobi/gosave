@@ -40,6 +40,22 @@ export function isHlsTempDirName(name: string): boolean {
   );
 }
 
+/** 一括共有（multi-share.ts）が作る一時ディレクトリの接頭辞。 */
+export const MULTI_SHARE_TEMP_DIR_PREFIX = "multi-share-";
+
+/**
+ * 一括共有が作る一時ディレクトリ `multi-share-${Date.now()}-${random}` か。
+ * 共有後に通常は削除されるが、クラッシュ・強制終了で残った場合は起動時に掃除する。
+ */
+export function isMultiShareTempDirName(name: string): boolean {
+  if (!isSafeEntryName(name) || !name.startsWith(MULTI_SHARE_TEMP_DIR_PREFIX)) {
+    return false;
+  }
+
+  const rest = name.slice(MULTI_SHARE_TEMP_DIR_PREFIX.length);
+  return /^\d+-[a-z0-9]+$/.test(rest);
+}
+
 /**
  * image-actions.ts が Paths.cache に落とす一時画像 `gosave-${Date.now()}.${ext}` か。
  */
@@ -69,6 +85,7 @@ export function isCacheVideoFileName(name: string): boolean {
  *
  * 対象は「このアプリが一時ファイルとして作る既知の形」だけに限定する:
  * - ディレクトリ: `hls_*`（HLS 並列ダウンロードの一時セグメント）、
+ *   `multi-share-*`（一括共有の一時ディレクトリ）、
  *   `ImageManipulator`（expo-image-manipulator が生成する動画サムネイル）
  * - ファイル: 動画拡張子のファイル（ダウンロード本体・共有用一時ファイル）、
  *   `gosave-*` の一時画像
@@ -82,7 +99,11 @@ export function isStartupCleanupTarget(
   if (!isSafeEntryName(name)) return false;
 
   if (kind === "directory") {
-    return isHlsTempDirName(name) || name === "ImageManipulator";
+    return (
+      isHlsTempDirName(name) ||
+      isMultiShareTempDirName(name) ||
+      name === "ImageManipulator"
+    );
   }
 
   return isCacheVideoFileName(name) || isGosaveTempImageName(name);

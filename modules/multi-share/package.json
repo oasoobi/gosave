@@ -1,0 +1,15 @@
+{
+  "name": "multi-share",
+  "version": "1.0.0",
+  "description": "Shares multiple local files in a single iOS share sheet.",
+  "license": "MIT",
+  "author": "oasoobi",
+  "homepage": "https://github.com/oasoobi/gosave",
+  "main": "index.ts",
+  "private": true,
+  "peerDependencies": {
+    "expo": "*",
+    "expo-modules-core": "*",
+    "react-native": "*"
+  }
+}

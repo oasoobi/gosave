@@ -37,17 +37,18 @@ import {
   selectAllIds,
   summarizeBulkDeleteResult,
   summarizePhotosSaveResult,
-  summarizeShareOutcome,
   toggleSelectedId,
   type ViewMode,
 } from '@/lib/multi-select';
 import {
-  createLocalVideoShareJob,
-  isSharingAvailable,
-  shareJobsSequentially,
-  type ShareJob,
-  type ShareSequenceProgress,
+  isBulkShareAvailable,
+  shareLocalFilesInOneSheet,
+  type LocalShareTarget,
 } from '@/lib/multi-share';
+import {
+  summarizeMultiShareOutcome,
+  type MultiShareProgressState,
+} from '@/lib/multi-share-rules';
 import { getShareVideoExtension } from '@/lib/share-filename';
 
 export default function LibraryScreen() {
@@ -64,7 +65,7 @@ export default function LibraryScreen() {
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sharing, setSharing] = useState(false);
-  const [shareProgress, setShareProgress] = useState<ShareSequenceProgress | null>(null);
+  const [shareProgress, setShareProgress] = useState<MultiShareProgressState | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const shareCancelRef = useRef(false);
   const loadRequestRef = useRef(0);
@@ -247,14 +248,14 @@ export default function LibraryScreen() {
   );
 
   // ----------------------------------------
-  // 一括共有（ローカルの library ファイルを直接共有する。元ファイルは削除しない）
+  // 一括共有（ローカルの library ファイルをまとめて1回の共有シートで共有する。元ファイルは削除しない）
   // ----------------------------------------
 
   const handleShareSelected = useCallback(async () => {
     if (sharing) return;
 
     const targets = pickSelectedEntries(entries, selectedIds);
-    const jobs: ShareJob[] = [];
+    const shareTargets: LocalShareTarget[] = [];
     let missing = 0;
 
     for (const entry of targets) {
@@ -264,10 +265,10 @@ export default function LibraryScreen() {
         continue;
       }
       // ローカルファイルはコピーも削除もせず、そのファイルを直接共有する。
-      jobs.push(createLocalVideoShareJob(entry.title || '動画', uri));
+      shareTargets.push({ title: entry.title || '動画', uri });
     }
 
-    if (jobs.length === 0) {
+    if (shareTargets.length === 0) {
       Alert.alert(
         '共有できません',
         missing > 0 ? '動画ファイルが見つかりません。' : '共有できる動画がありません。',
@@ -275,7 +276,7 @@ export default function LibraryScreen() {
       return;
     }
 
-    if (!(await isSharingAvailable())) {
+    if (!(await isBulkShareAvailable())) {
       Alert.alert('共有できません', 'この端末では共有を利用できません。');
       return;
     }
@@ -284,14 +285,14 @@ export default function LibraryScreen() {
     setSharing(true);
 
     try {
-      const result = await shareJobsSequentially(jobs, {
+      const result = await shareLocalFilesInOneSheet(shareTargets, {
         onProgress: setShareProgress,
         isCancelled: () => shareCancelRef.current,
       });
 
       exitSelectionMode();
 
-      const message = summarizeShareOutcome({
+      const message = summarizeMultiShareOutcome({
         shared: result.shared,
         failed: result.failed + missing,
         cancelled: result.cancelled,
@@ -582,11 +583,9 @@ export default function LibraryScreen() {
 
       {isSelecting && shareProgress && (
         <ShareProgressPill
-          current={shareProgress.index}
-          total={shareProgress.total}
-          title={shareProgress.title}
+          progress={shareProgress}
           bottom={safeAreaInsets.bottom + 12 + 56 + 10}
-          onCancel={handleCancelShare}
+          onCancel={shareProgress.phase === 'opening' ? undefined : handleCancelShare}
         />
       )}
 

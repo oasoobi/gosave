@@ -32,17 +32,18 @@ import {
   planHomeShare,
   pruneSelectedIds,
   selectAllIds,
-  summarizeShareOutcome,
   toggleSelectedId,
   type ViewMode,
 } from "@/lib/multi-select";
 import {
-  createHomeVideoShareJob,
-  isSharingAvailable,
-  shareJobsSequentially,
-  type ShareJob,
-  type ShareSequenceProgress,
+  isBulkShareAvailable,
+  shareHomeTargets,
 } from "@/lib/multi-share";
+import {
+  createHomeShareTargets,
+  summarizeMultiShareOutcome,
+  type MultiShareProgressState,
+} from "@/lib/multi-share-rules";
 import { filterPlayableItems, findItemIndex } from "@/lib/swipe-navigation";
 import { webViewLoader } from "@/scraper";
 import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
@@ -56,8 +57,9 @@ export default function HomeScreen() {
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sharing, setSharing] = useState(false);
-  const [shareProgress, setShareProgress] = useState<ShareSequenceProgress | null>(null);
+  const [shareProgress, setShareProgress] = useState<MultiShareProgressState | null>(null);
   const shareCancelRef = useRef(false);
+  const shareAbortRef = useRef<AbortController | null>(null);
 
   const { addDownloads, queue } = useDownloadQueue();
   const { setSelectionModeActive } = useSelectionMode();
@@ -180,18 +182,17 @@ export default function HomeScreen() {
   }, [addDownloads, exitSelectionMode, items, queue, selectedIds]);
 
   // ----------------------------------------
-  // 一括共有（1件ずつ共有シートを開き、一時ファイルは必ず削除する）
+  // 一括共有（全件ダウンロードしてから共有シートを1回だけ開く。
+  // 一時ファイルはこのセッションの一時ディレクトリだけ必ず削除する）
   // ----------------------------------------
 
   const handleShareSelected = useCallback(async () => {
     if (sharing) return;
 
     const plan = planHomeShare(items, selectedIds);
-    const jobs = plan.jobs
-      .map(({ item }) => createHomeVideoShareJob(item))
-      .filter((job): job is ShareJob => job !== null);
+    const targets = createHomeShareTargets(plan.jobs);
 
-    if (jobs.length === 0) {
+    if (targets.length === 0) {
       Alert.alert(
         "共有できません",
         formatShareSkipNotice(plan) ?? "共有できる動画がありません。",
@@ -199,21 +200,24 @@ export default function HomeScreen() {
       return;
     }
 
-    if (!(await isSharingAvailable())) {
+    if (!(await isBulkShareAvailable())) {
       Alert.alert("共有できません", "この端末では共有を利用できません。");
       return;
     }
 
     shareCancelRef.current = false;
+    const controller = new AbortController();
+    shareAbortRef.current = controller;
     setSharing(true);
 
     try {
-      const result = await shareJobsSequentially(jobs, {
+      const result = await shareHomeTargets(targets, {
         onProgress: setShareProgress,
         isCancelled: () => shareCancelRef.current,
+        signal: controller.signal,
       });
 
-      const message = summarizeShareOutcome({
+      const message = summarizeMultiShareOutcome({
         shared: result.shared,
         failed: result.failed,
         cancelled: result.cancelled,
@@ -233,6 +237,7 @@ export default function HomeScreen() {
         error instanceof Error ? error.message : "動画を共有できませんでした。",
       );
     } finally {
+      shareAbortRef.current = null;
       setSharing(false);
       setShareProgress(null);
     }
@@ -240,6 +245,7 @@ export default function HomeScreen() {
 
   const handleCancelShare = useCallback(() => {
     shareCancelRef.current = true;
+    shareAbortRef.current?.abort();
   }, []);
 
   const menuActions = useMemo<CollectionMenuAction[]>(
@@ -355,11 +361,9 @@ export default function HomeScreen() {
 
       {isSelecting && shareProgress && (
         <ShareProgressPill
-          current={shareProgress.index}
-          total={shareProgress.total}
-          title={shareProgress.title}
+          progress={shareProgress}
           bottom={safeAreaInsets.bottom + 12 + 56 + 10}
-          onCancel={handleCancelShare}
+          onCancel={shareProgress.phase === "opening" ? undefined : handleCancelShare}
         />
       )}
 
