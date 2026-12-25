@@ -15,7 +15,18 @@ const hasGlass =
   isLiquidGlassAvailable() &&
   isGlassEffectAPIAvailable();
 
-const CAPSULE = "h-[48px] w-[84px] flex-row items-center rounded-full px-[6px]";
+// 2ボタン（ホームの共有・ダウンロード）で 84px。ボタンが1つ増えるごとに 48px 足す。
+// ライブラリの3ボタン（共有・写真アプリに保存・削除）は 84 + 48 = 132px。
+const CAPSULE = "h-[48px] flex-row items-center rounded-full px-[6px]";
+const CAPSULE_BASE_WIDTH = 84;
+const CAPSULE_WIDTH_PER_EXTRA_ACTION = 48;
+
+function capsuleWidthFor(actionCount: number): number {
+  return (
+    CAPSULE_BASE_WIDTH +
+    Math.max(0, actionCount - 2) * CAPSULE_WIDTH_PER_EXTRA_ACTION
+  );
+}
 
 export type SelectionBarAction = {
   key: string;
@@ -37,6 +48,7 @@ type Props = {
  * 選択数が 0 件のときは各ボタンが disabled（dim）になる。
  */
 export function SelectionBottomBar({ actions, bottom }: Props) {
+  const capsuleWidth = capsuleWidthFor(actions.length);
   const buttons = actions.map((action) => {
     const isDisabled = action.disabled ?? false;
 
@@ -72,11 +84,18 @@ export function SelectionBottomBar({ actions, bottom }: Props) {
       style={{ bottom }}
     >
       {hasGlass ? (
-        <StyledGlassView glassEffectStyle="regular" isInteractive className={CAPSULE}>
+        <StyledGlassView
+          glassEffectStyle="regular"
+          isInteractive
+          className={CAPSULE}
+          style={{ width: capsuleWidth }}
+        >
           {buttons}
         </StyledGlassView>
       ) : (
-        <View className={`${CAPSULE} bg-[#78788052]`}>{buttons}</View>
+        <View className={`${CAPSULE} bg-[#78788052]`} style={{ width: capsuleWidth }}>
+          {buttons}
+        </View>
       )}
     </View>
   );
