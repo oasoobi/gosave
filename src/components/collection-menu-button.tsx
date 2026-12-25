@@ -1,4 +1,5 @@
 import {
+  Background,
   Button,
   ControlGroup,
   Divider,
@@ -11,11 +12,14 @@ import {
   Text,
 } from "@expo/ui/swift-ui";
 import {
+  accessibilityLabel,
+  background,
   buttonBorderShape,
   buttonStyle,
   disabled,
   font,
   foregroundStyle,
+  frame,
   labelsHidden,
   labelStyle,
   padding,
@@ -46,12 +50,10 @@ type Props = {
 
 // SettingsButton / DownloadQueueButton と同じ、丸いガラス調のアイコンボタン。
 const TRIGGER_MODIFIERS = [
-  labelStyle("iconOnly"),
   buttonBorderShape("circle"),
   buttonStyle("glass"),
   foregroundStyle(PlatformColor("label")),
-  font({ size: 20 }),
-    padding({vertical: 2, horizontal: 2})
+  accessibilityLabel("表示と操作"),
 ];
 
 /**
@@ -73,9 +75,17 @@ export function CollectionMenuButton({
   ]);
 
   return (
-    <Host matchContents>
+    <Host style={{ width: 44, height: 44 }}>
       <Menu
-        label="表示と操作"
+        label={
+          <Image
+            systemName="ellipsis"
+            modifiers={[
+              font({ size: 20 }),
+              frame({ width: 22, height: 22 }), // ここで丸の大きさを調整
+            ]}
+          />
+        }
         systemImage="ellipsis"
         modifiers={TRIGGER_MODIFIERS}
       >

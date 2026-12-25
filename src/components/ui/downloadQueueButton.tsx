@@ -16,6 +16,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
+  background,
   buttonBorderShape,
   buttonStyle,
   controlSize,
@@ -92,7 +93,7 @@ export function DownloadQueueButton() {
   };
 
   return (
-    <Host matchContents key="download-queue-sheet">
+    <Host style={{ width: 44, height: 44 }} key="download-queue-sheet">
       <VStack>
         <Button
           label="ダウンロードキュー"

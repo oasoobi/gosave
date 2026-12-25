@@ -25,6 +25,7 @@ import {
   disabled,
   font,
   foregroundStyle,
+  frame,
   labelsHidden,
   labelStyle,
   navigationBarTitleDisplayMode,
@@ -183,7 +184,7 @@ export function SettingsButton() {
   };
 
   return (
-    <Host matchContents key="settings-sheet">
+    <Host style={{ width: 44, height: 44 }} key="settings-sheet">
       <VStack>
         <Button
           label="設定"
