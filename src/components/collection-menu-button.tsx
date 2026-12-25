@@ -28,7 +28,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type { SFSymbol } from "expo-symbols";
 import React from "react";
-import { PlatformColor } from "react-native";
+import { PlatformColor, useColorScheme } from "react-native";
 
 import { isViewMode, type ViewMode } from "@/lib/multi-select";
 
@@ -47,6 +47,19 @@ type Props = {
   onViewModeChange: (mode: ViewMode) => void;
   actions: CollectionMenuAction[];
 };
+
+// useAssets に毎回新しい配列を渡すと再読み込みの原因になるためモジュール定数にする。
+// 前半4枚がライトモード用、後半4枚がダークモード用（白線）。
+const MENU_ICONS = [
+  require("../../assets/icons/list-on.png"),
+  require("../../assets/icons/list-off.png"),
+  require("../../assets/icons/grid-on.png"),
+  require("../../assets/icons/grid-off.png"),
+  require("../../assets/icons/list-on-dark.png"),
+  require("../../assets/icons/list-off-dark.png"),
+  require("../../assets/icons/grid-on-dark.png"),
+  require("../../assets/icons/grid-off-dark.png"),
+];
 
 // SettingsButton / DownloadQueueButton と同じ、丸いガラス調のアイコンボタン。
 const TRIGGER_MODIFIERS = [
@@ -67,12 +80,10 @@ export function CollectionMenuButton({
   actions,
 }: Props) {
 
-  const [assets] = useAssets([
-    require("../../assets/icons/list-on.png"),
-    require("../../assets/icons/list-off.png"),
-    require("../../assets/icons/grid-on.png"),
-    require("../../assets/icons/grid-off.png"),
-  ]);
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === "dark";
+  const [assets] = useAssets(MENU_ICONS);
+  const iconOffset = isDark ? 4 : 0;
 
   return (
     <Host style={{ width: 44, height: 44 }}>
@@ -93,11 +104,17 @@ export function CollectionMenuButton({
           {assets && (
             <>
               <Button onPress={() => onViewModeChange("list")}>
-                <Image uiImage={assets[viewMode === "list" ? 0 : 1].localUri!} />
+                <Image
+                  key={`list-${isDark ? "dark" : "light"}`}
+                  uiImage={assets[iconOffset + (viewMode === "list" ? 0 : 1)].localUri!}
+                />
                 <Text>リスト表示</Text>
               </Button>
               <Button onPress={() => onViewModeChange("grid")}>
-                <Image uiImage={assets[viewMode === "grid" ? 2 : 3].localUri!} />
+                <Image
+                  key={`grid-${isDark ? "dark" : "light"}`}
+                  uiImage={assets[iconOffset + (viewMode === "grid" ? 2 : 3)].localUri!}
+                />
                 <Text>グリッド</Text>
               </Button>
             </>
