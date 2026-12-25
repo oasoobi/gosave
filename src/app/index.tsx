@@ -366,13 +366,17 @@ export default function HomeScreen() {
       ) : (
         <ThemedView className="w-[94%] pt-[16%] flex flex-row items-center justify-between">
           <ThemedText type="subtitle">GoSave</ThemedText>
-          <HeaderActionCapsule>
-            <CollectionMenuButton
-              variant="embedded"
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
-              actions={menuActions}
-            />
+          <HeaderActionCapsule
+            showMenu={items.length > 0}
+            menu={
+              <CollectionMenuButton
+                variant="embedded"
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                actions={menuActions}
+              />
+            }
+          >
             <DownloadQueueButton variant="embedded" />
             <SettingsButton variant="embedded" />
           </HeaderActionCapsule>
