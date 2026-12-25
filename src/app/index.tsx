@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, Keyboard, View } from "react-native";
+import { useNavigation } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CollectionMenuButton, type CollectionMenuAction } from "@/components/collection-menu-button";
@@ -23,6 +24,10 @@ import { useDownloadQueue } from "@/contexts/DownloadQueueContext";
 import { useSelectionMode } from "@/contexts/SelectionModeContext";
 import type { ScrapedItem } from "@/engine/types";
 import { useScrape } from "@/hooks/use-scrape";
+import {
+  initialHomeTabTapState,
+  registerHomeTabTap,
+} from "@/lib/home-tab-reset";
 import {
   areAllSelected,
   clearSelectedIds,
@@ -51,6 +56,16 @@ import { ScrapeWebViewHost } from "@/webview/ScrapeWebViewHost";
 import { DownloadQueueButton } from "@/components/ui/downloadQueueButton";
 import { SettingsButton } from "@/components/ui/settingsButton";
 
+/**
+ * NativeTabs のタブ画面用の最小限の navigation 型。
+ * expo-router の NativeTabs は NativeTabNavigationEventMap で `tabPress` を
+ * emit するが、useNavigation() の既定の型（RootParamList）には出てこないため。
+ */
+type NativeTabScreenNavigation = {
+  addListener: (type: "tabPress", callback: () => void) => () => void;
+  isFocused: () => boolean;
+};
+
 export default function HomeScreen() {
   const [value, setValue] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -71,9 +86,12 @@ export default function HomeScreen() {
     error,
     history,
     scrape,
+    reset: resetScrape,
     removeHistoryItem,
     clearAllHistory,
   } = useScrape();
+  const navigation = useNavigation();
+  const homeTabTapStateRef = useRef(initialHomeTabTapState);
 
   // 再生できる動画だけをスワイプの対象にする（写真のみのアイテムは飛ばす）
   const playableItems = useMemo(() => filterPlayableItems(items), [items]);
@@ -131,6 +149,41 @@ export default function HomeScreen() {
     setSelectionModeActive(false);
     setSelectedIds(clearSelectedIds());
   }, [setSelectionModeActive]);
+
+  // ----------------------------------------
+  // ホームタブ2連打リセット
+  // ----------------------------------------
+
+  // 一覧の表示と検索欄のリンクを初期状態に戻す。
+  // 履歴・ダウンロードキュー・ライブラリ保存済み動画には触らない。
+  const resetHome = useCallback(() => {
+    // 共有処理中は進行中の共有を壊さないようリセットしない
+    if (sharing) return;
+    resetScrape();
+    setValue("");
+    setSelectedIndex(null);
+    exitSelectionMode();
+    Keyboard.dismiss();
+  }, [exitSelectionMode, resetScrape, sharing]);
+
+  // NativeTabs は「すでに選択中のタブの再タップ」でもネイティブから onTabSelected が飛び、
+  // expo-router が対象タブへ tabPress を emit する（再タップとタブ切り替えは JS では
+  // 同じ tabPress として届く）。タップ時点で既にホームにいるかどうかで判定し、
+  // 他タブからホームへ戻る1タップ目ではリセットしない。
+  useEffect(() => {
+    const tabNavigation = navigation as unknown as NativeTabScreenNavigation;
+    return tabNavigation.addListener("tabPress", () => {
+      const wasHomeFocused = tabNavigation.isFocused();
+      const result = registerHomeTabTap(homeTabTapStateRef.current, {
+        wasHomeFocused,
+        now: Date.now(),
+      });
+      homeTabTapStateRef.current = result.state;
+      if (result.shouldReset) {
+        resetHome();
+      }
+    });
+  }, [navigation, resetHome]);
 
   const handleToggleSelect = useCallback((item: ScrapedItem) => {
     setSelectedIds((prev) => toggleSelectedId(prev, item.id));
