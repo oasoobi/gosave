@@ -5,10 +5,12 @@ import type {
 } from "../../clients/linkex";
 
 /**
- * Linkex 共有URL（https://linkex.io/f/<share_token> または www.linkex.io）の
- * パスから share_token を取り出す。末尾スラッシュ・クエリ・ハッシュは許容する。
+ * Linkex 共有URL（https://linkex.io/d/<share_token>・/f/<share_token>・/s/<share_token>、
+ * または www.linkex.io）のパスから share_token を取り出す。
+ * 末尾スラッシュ・クエリ・ハッシュは許容する。
+ * 招待ページの /i/<token> は共有ではないため対象外。
  */
-export const LINKEX_SHARE_PATH_PATTERN = /^\/f\/([^/?#]+)\/?$/;
+export const LINKEX_SHARE_PATH_PATTERN = /^\/[dfs]\/([^/?#]+)\/?$/;
 
 export function parseLinkexShareToken(url: URL | string): string | null {
   let parsed: URL;

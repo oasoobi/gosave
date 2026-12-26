@@ -162,6 +162,71 @@ eq("token: other host", parseLinkexShareToken("https://evil.example/f/abc"), nul
 eq("token: prod host is not a share page", parseLinkexShareToken("https://prod.linkex.io/f/abc"), null);
 eq("token: invalid string", parseLinkexShareToken("not a url"), null);
 
+// /d/ と /s/ も共有URLのトークンとして許容する
+eq(
+  "token: /d/ www share url",
+  parseLinkexShareToken("https://www.linkex.io/d/abc123"),
+  "abc123",
+);
+eq(
+  "token: /d/ bare domain",
+  parseLinkexShareToken("https://linkex.io/d/abc123"),
+  "abc123",
+);
+eq(
+  "token: /s/ www share url",
+  parseLinkexShareToken("https://www.linkex.io/s/abc123"),
+  "abc123",
+);
+eq(
+  "token: /s/ bare domain with trailing slash",
+  parseLinkexShareToken("https://linkex.io/s/abc123/"),
+  "abc123",
+);
+eq(
+  "token: /d/ with trailing slash",
+  parseLinkexShareToken("https://www.linkex.io/d/abc123/"),
+  "abc123",
+);
+eq(
+  "token: /d/ with query",
+  parseLinkexShareToken("https://www.linkex.io/d/abc123?ref=share"),
+  "abc123",
+);
+eq(
+  "token: /d/ with hash",
+  parseLinkexShareToken("https://www.linkex.io/d/tok_1-2#top"),
+  "tok_1-2",
+);
+eq(
+  "token: /s/ with query and hash",
+  parseLinkexShareToken("https://linkex.io/s/tok_1-2/?ref=share#top"),
+  "tok_1-2",
+);
+eq(
+  "token: /d/ with URL-encoded token",
+  parseLinkexShareToken("https://www.linkex.io/d/abc%20def"),
+  "abc def",
+);
+eq(
+  "token: /d/ URL object",
+  parseLinkexShareToken(new URL("https://www.linkex.io/d/xyz")),
+  "xyz",
+);
+eq(
+  "token: /i/ invite is not a share",
+  parseLinkexShareToken("https://www.linkex.io/i/abc123"),
+  null,
+);
+eq("token: /i/ bare domain is not a share", parseLinkexShareToken("https://linkex.io/i/abc123"), null);
+eq("token: /d/ empty token", parseLinkexShareToken("https://www.linkex.io/d/"), null);
+eq("token: /s/ empty token", parseLinkexShareToken("https://www.linkex.io/s/"), null);
+eq("token: /d/ nested path", parseLinkexShareToken("https://www.linkex.io/d/a/b"), null);
+eq("token: /s/ nested path", parseLinkexShareToken("https://www.linkex.io/s/a/b"), null);
+eq("token: /login is not a share", parseLinkexShareToken("https://www.linkex.io/login"), null);
+eq("token: /drive/all is not a share", parseLinkexShareToken("https://www.linkex.io/drive/all"), null);
+eq("token: root is not a share", parseLinkexShareToken("https://www.linkex.io/"), null);
+
 // ---- adapter matching / registration ----
 ok("adapter: name", linkexAdapter.name === "linkex");
 ok("adapter: hostname", linkexAdapter.hostname === "linkex.io");
@@ -175,6 +240,22 @@ ok(
   linkexAdapter.matches(new URL("https://linkex.io/f/abc123/?x=1")),
 );
 ok(
+  "adapter matches www linkex /d/ share",
+  linkexAdapter.matches(new URL("https://www.linkex.io/d/abc123")),
+);
+ok(
+  "adapter matches linkex /s/ share",
+  linkexAdapter.matches(new URL("https://linkex.io/s/abc123")),
+);
+ok(
+  "adapter rejects /i/ invite",
+  !linkexAdapter.matches(new URL("https://www.linkex.io/i/abc123")),
+);
+ok(
+  "adapter rejects empty /d/ path",
+  !linkexAdapter.matches(new URL("https://www.linkex.io/d/")),
+);
+ok(
   "adapter rejects non-share path",
   !linkexAdapter.matches(new URL("https://www.linkex.io/about")),
 );
@@ -186,6 +267,57 @@ ok(
   "allAdapters includes linkex",
   allAdapters.some((adapter) => adapter.name === "linkex"),
 );
+
+// ---- extractor: /d/ と /s/ 共有URLでも同じ share_token を渡し pageUrl を保つ ----
+{
+  const requestedShareTokens: string[] = [];
+  const client = createLinkexClient({
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      requestedShareTokens.push(url.searchParams.get("share_token") ?? "");
+      return jsonResponse(paged([video("d1", "from-d.mov")]));
+    },
+  });
+
+  const dUrl = new URL("https://www.linkex.io/d/d-token-1?ref=share");
+  const dItems = await extractLinkexShare(dUrl, client);
+  eq("extract /d/: item count", dItems.length, 1);
+  eq(
+    "extract /d/: share_token passed to getContent",
+    requestedShareTokens,
+    ["d-token-1"],
+  );
+  eq(
+    "extract /d/: shareToken in mediaSource",
+    dItems[0].mediaSource,
+    { provider: "linkex", shareToken: "d-token-1", fileId: "d1" },
+  );
+  eq(
+    "extract /d/: pageUrl is preserved",
+    dItems[0].pageUrl,
+    dUrl.toString(),
+  );
+
+  requestedShareTokens.length = 0;
+  const sUrl = new URL("https://linkex.io/s/s-token-2");
+  const sItems = await extractLinkexShare(sUrl, client);
+  eq("extract /s/: item count", sItems.length, 1);
+  eq(
+    "extract /s/: share_token passed to getContent",
+    requestedShareTokens,
+    ["s-token-2"],
+  );
+  eq(
+    "extract /s/: shareToken in mediaSource",
+    sItems[0].mediaSource,
+    { provider: "linkex", shareToken: "s-token-2", fileId: "d1" },
+  );
+  eq(
+    "extract /s/: pageUrl is preserved",
+    sItems[0].pageUrl,
+    sUrl.toString(),
+  );
+}
 
 // ---- client: errors ----
 async function expectLinkexError(
