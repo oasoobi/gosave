@@ -29,7 +29,6 @@ import { VideoView, useVideoPlayer } from "expo-video";
 import React, { memo, useCallback, useMemo, useState } from "react";
 import {
   LayoutChangeEvent,
-  StyleSheet,
   useColorScheme,
   useWindowDimensions,
   View,
@@ -66,8 +65,6 @@ const CONTENT_WIDTH_RATIO = 0.94;
 const PREVIEW_MAX_WIDTH = 300;
 const PREVIEW_MAX_HEIGHT = 400;
 const DEFAULT_PREVIEW_SIZE = { width: 300, height: 300 } as const;
-const PREVIEW_PLACEHOLDER_BG = "#111";
-const THUMBNAIL_PLACEHOLDER_BG = "rgba(128,128,128,0.2)";
 
 const FILL = {
   position: "absolute",
@@ -200,7 +197,7 @@ const MiniVideoPreview = memo(function MiniVideoPreview({ uri }: { uri: string }
   }, []);
 
   return (
-    <View pointerEvents="none" style={FILL}>
+    <View pointerEvents="none" className="absolute inset-0">
       <VideoView
         player={player}
         // 最初のフレームが描画されるまでは下のポスター画像を見せる
@@ -232,7 +229,8 @@ const LibraryPreviewContent = memo(function LibraryPreviewContent({
   return (
     <View
       pointerEvents="none"
-      style={[styles.previewBox, { width: size.width, height: size.height }]}
+      className="overflow-hidden rounded-[20px] bg-[#111]"
+      style={{ width: size.width, height: size.height }}
     >
       {posterUri ? (
         <Image
@@ -391,7 +389,10 @@ const LibraryRow = memo(function LibraryRow({
   const content = (
     <HStack alignment="center" spacing={12} modifiers={rowModifiers}>
       <RNHostView matchContents>
-        <View pointerEvents="none" style={styles.thumbnailClip}>
+        <View
+          pointerEvents="none"
+          className="h-[56px] w-[56px] overflow-hidden rounded-[8px] bg-[#808080]/20"
+        >
           {entry.thumbnailUrl ? (
             <Image
               source={{ uri: entry.thumbnailUrl }}
@@ -408,7 +409,7 @@ const LibraryRow = memo(function LibraryRow({
               onGenerated={handleGenerated}
             />
           ) : (
-            <View style={styles.thumbnailPlaceholder} />
+            <View className="h-[56px] w-[56px]" />
           )}
           {selectionMode ? (
             <SelectionBadge selected={selected} size={badgeSize} />
@@ -518,10 +519,8 @@ const LibraryTile = memo(function LibraryTile({
       <RNHostView matchContents>
         <View
           pointerEvents="none"
-          style={[
-            styles.tileThumbClip,
-            { width: thumbSize.width, height: thumbSize.height },
-          ]}
+          className="overflow-hidden rounded-[16px] bg-[#808080]/20"
+          style={{ width: thumbSize.width, height: thumbSize.height }}
         >
           {entry.thumbnailUrl ? (
             <Image
@@ -539,12 +538,7 @@ const LibraryTile = memo(function LibraryTile({
               onGenerated={handleGenerated}
             />
           ) : (
-            <View
-              style={[
-                styles.thumbnailPlaceholder,
-                { width: thumbSize.width, height: thumbSize.height },
-              ]}
-            />
+            <View style={{ width: thumbSize.width, height: thumbSize.height }} />
           )}
           {selectionMode ? (
             <SelectionBadge selected={selected} size={badgeSize} />
@@ -929,27 +923,3 @@ export function LibraryList({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  thumbnailClip: {
-    width: THUMBNAIL_SIZE,
-    height: THUMBNAIL_SIZE,
-    borderRadius: 8,
-    overflow: "hidden",
-    backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
-  },
-  tileThumbClip: {
-    borderRadius: 16,
-    overflow: "hidden",
-    backgroundColor: THUMBNAIL_PLACEHOLDER_BG,
-  },
-  thumbnailPlaceholder: {
-    width: THUMBNAIL_SIZE,
-    height: THUMBNAIL_SIZE,
-  },
-  previewBox: {
-    overflow: "hidden",
-    borderRadius: 20,
-    backgroundColor: PREVIEW_PLACEHOLDER_BG,
-  },
-});

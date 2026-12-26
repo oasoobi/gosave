@@ -4,7 +4,6 @@ import {
   Alert,
   Modal,
   Pressable,
-  StyleSheet,
   Text,
   View,
 } from "react-native";
@@ -216,45 +215,39 @@ export function LinkexLoginModal({
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
-      <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <View className="flex-1 bg-background">
         <View
-          style={[
-            styles.header,
-            {
-              paddingTop: insets.top + 8,
-              backgroundColor: theme.backgroundElement,
-              borderBottomColor: theme.backgroundSelected,
-            },
-          ]}
+          className="flex-row items-center border-b-[length:hairlineWidth()] border-background-selected bg-background-element px-[16px] pb-[10px]"
+          style={{ paddingTop: insets.top + 8 }}
         >
-          <View style={styles.headerSide}>
+          <View className="min-w-[88px] flex-row items-center">
             <Pressable
               onPress={onClose}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="閉じる"
             >
-              <Text style={[styles.headerButtonText, { color: theme.text }]}>
+              <Text className="text-[16px] font-medium text-text">
                 閉じる
               </Text>
             </Pressable>
           </View>
           <Text
-            style={[styles.title, { color: theme.text }]}
+            className="flex-1 text-center text-[17px] font-semibold text-text"
             numberOfLines={1}
           >
             Linkex にログイン
           </Text>
-          <View style={[styles.headerSide, styles.headerRight]}>
+          <View className="min-w-[88px] flex-row items-center justify-end">
             {canGoBack ? (
               <Pressable
                 onPress={handleBack}
                 hitSlop={12}
                 accessibilityRole="button"
                 accessibilityLabel="戻る"
-                style={styles.headerRightButton}
+                className="mr-[12px]"
               >
-                <Text style={[styles.headerButtonText, { color: theme.text }]}>
+                <Text className="text-[16px] font-medium text-text">
                   戻る
                 </Text>
               </Pressable>
@@ -265,38 +258,28 @@ export function LinkexLoginModal({
               accessibilityRole="button"
               accessibilityLabel="再読み込み"
             >
-              <Text style={[styles.headerButtonText, { color: theme.text }]}>
+              <Text className="text-[16px] font-medium text-text">
                 再読み込み
               </Text>
             </Pressable>
           </View>
         </View>
 
-        <View
-          style={[
-            styles.hintBar,
-            { backgroundColor: theme.backgroundElement },
-          ]}
-        >
-          <Text style={[styles.hintText, { color: theme.textSecondary }]}>
+        <View className="bg-background-element px-[16px] py-[8px]">
+          <Text className="text-[12px] leading-[17px] text-text-secondary">
             Linkex にログインすると自動でこの画面が閉じます。入力した情報はこの WebView 内だけに保持され、アプリはログイン用のトークンだけを保存します。
           </Text>
         </View>
 
         {loadError ? (
-          <View
-            style={[
-              styles.errorBar,
-              { backgroundColor: theme.backgroundSelected },
-            ]}
-          >
-            <Text style={[styles.errorText, { color: theme.text }]}>
+          <View className="bg-background-selected px-[16px] py-[10px]">
+            <Text className="text-[13px] leading-[18px] text-text">
               {loadError}
             </Text>
           </View>
         ) : null}
 
-        <View style={styles.webViewContainer}>
+        <View className="flex-1">
           <WebView
             key={reloadKey}
             ref={webViewRef}
@@ -305,7 +288,7 @@ export function LinkexLoginModal({
             // iPhone UA のままだとログインモーダルを閉じたあとに再び開く入口
             // （「Web版」ボタン）が消えるため、デスクトップ UA を名乗る。
             userAgent={LINKEX_DESKTOP_USER_AGENT}
-            style={[styles.webView, { backgroundColor: theme.background }]}
+            style={{ flex: 1, backgroundColor: theme.background }}
             // 前回の Cookie / localStorage を使い回さない（古いトークンの残留を防ぐ）
             incognito
             sharedCookiesEnabled={false}
@@ -338,25 +321,15 @@ export function LinkexLoginModal({
             }}
             startInLoadingState
             renderLoading={() => (
-              <View
-                style={[
-                  styles.loadingOverlay,
-                  { backgroundColor: theme.background },
-                ]}
-              >
+              <View className="absolute inset-0 items-center justify-center gap-[8px] bg-background">
                 <ActivityIndicator />
               </View>
             )}
           />
           {saving ? (
-            <View
-              style={[
-                styles.loadingOverlay,
-                { backgroundColor: theme.background },
-              ]}
-            >
+            <View className="absolute inset-0 items-center justify-center gap-[8px] bg-background">
               <ActivityIndicator />
-              <Text style={[styles.savingText, { color: theme.textSecondary }]}>
+              <Text className="text-[13px] text-text-secondary">
                 ログイン情報を保存しています…
               </Text>
             </View>
@@ -366,72 +339,3 @@ export function LinkexLoginModal({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerSide: {
-    minWidth: 88,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  headerRight: {
-    justifyContent: "flex-end",
-  },
-  headerRightButton: {
-    marginRight: 12,
-  },
-  headerButtonText: {
-    fontSize: 16,
-    fontWeight: "500",
-  },
-  title: {
-    flex: 1,
-    textAlign: "center",
-    fontSize: 17,
-    fontWeight: "600",
-  },
-  hintBar: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  hintText: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  errorBar: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  errorText: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  webViewContainer: {
-    flex: 1,
-  },
-  webView: {
-    flex: 1,
-  },
-  loadingOverlay: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  savingText: {
-    fontSize: 13,
-  },
-});

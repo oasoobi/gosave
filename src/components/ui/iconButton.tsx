@@ -4,7 +4,6 @@ import {
   Platform,
   PlatformColor,
   Pressable,
-  StyleSheet,
   View,
   type ColorValue,
   type StyleProp,
@@ -50,12 +49,9 @@ export function GlassIconButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
-      style={({ pressed }) => [
-        styles.center,
-        shape,
-        // ガラスが使える端末では押下表現はisInteractiveに任せる
-        !hasGlass && pressed && styles.pressed,
-      ]}
+      // ガラスが使える端末では押下表現はisInteractiveに任せる
+      className={`items-center justify-center ${hasGlass ? '' : 'active:opacity-60'}`}
+      style={shape}
     >
       <SymbolView
         name={icon}
@@ -69,7 +65,9 @@ export function GlassIconButton({
 
   if (!hasGlass) {
     return (
-      <View style={[shape, styles.fallback, tintColor != null && { backgroundColor: tintColor }, style]}>
+      <View
+        className="bg-[rgba(120,120,128,0.36)]"
+        style={[shape, tintColor != null && { backgroundColor: tintColor }, style]}>
         {button}
       </View>
     );
@@ -82,15 +80,8 @@ export function GlassIconButton({
       isInteractive={!disabled}
       glassEffectStyle={variant}
       tintColor={tintColor}
-      style={[shape, style]}
-    >
+      style={[shape, style]}>
       {button}
     </GlassView>
   );
 }
-
-const styles = StyleSheet.create({
-  center: { alignItems: 'center', justifyContent: 'center' },
-  fallback: { backgroundColor: 'rgba(120,120,128,0.36)' },
-  pressed: { opacity: 0.6 },
-});
