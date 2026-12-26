@@ -46,6 +46,7 @@ import { videoTwimgVideoJpAdapter } from "./video-twimg-video-jp";
 import { gofileMenAdapter } from "./gofile-men";
 import { cdnTwimgAlbumAdapter } from "./cdn-twimg-album";
 import { linkexAdapter } from "./linkex";
+import { xFxtwitterAdapter } from "./x-fxtwitter";
 
 export const allAdapters: ScraperAdapter[] = [
   gigafileInAdapter,
@@ -92,7 +93,8 @@ export const allAdapters: ScraperAdapter[] = [
   videoTwimgVideoJpAdapter,
   gofileMenAdapter,
   cdnTwimgAlbumAdapter,
-  linkexAdapter
+  linkexAdapter,
+  xFxtwitterAdapter
 ];
 
 export function registerAllAdapters(registry: AdapterRegistry): void {
