@@ -15,7 +15,23 @@ import {
   type KnownVideoExtension,
 } from "@/engine/media-filename";
 import { isUriInsideDirectory, type LibraryEntry } from "@/lib/app-library-rules";
+import { isUsableMediaSource } from "@/lib/media-source-rules";
 import type { SaveDestination } from "@/lib/app-settings-rules";
+import {
+  DIRECT_DOWNLOAD_MAX_RETRIES,
+  DIRECT_DOWNLOAD_RETRY_DELAY_MS,
+  DIRECT_DOWNLOAD_STALL_TIMEOUT_MS,
+  FETCH_TIMEOUT_MS,
+  PLAYLIST_MAX_RETRIES,
+  PLAYLIST_RETRY_DELAY_MS,
+  fetchTextWithTimeout,
+  fetchWithTimeout,
+  isRetryableDownloadError,
+  isSignedUrlAuthError,
+  retryWithBackoff,
+  runStallGuardedAttempt,
+  StallTimeoutError,
+} from "./download-resilience";
 import { resolveHlsDownloadPlan } from "./hls";
 import { downloadAndRemuxHls } from "./hls-download";
 
@@ -84,16 +100,18 @@ const MIME_TYPES: Record<string, MediaType> = {
 export async function getHlsQualities(
   url: string,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<DownloadQuality[]> {
-  const response = await fetch(url, {
-    headers,
-  });
+  // 回線変更直後の古い接続につかまらないよう、タイムアウト付きでプレイリストを取得する。
+  const { response, text: playlist } = await fetchTextWithTimeout(
+    url,
+    { headers },
+    { timeoutMs: FETCH_TIMEOUT_MS, signal }
+  );
 
   if (!response.ok) {
     throw new Error(`Playlist request failed: ${response.status}`);
   }
-
-  const playlist = await response.text();
 
   if (!playlist.trimStart().startsWith("#EXTM3U")) {
     throw new Error("Invalid HLS playlist");
@@ -236,6 +254,7 @@ async function detectMediaType(
   url: string,
   headers?: Record<string, string>,
   titleType?: MediaType,
+  signal?: AbortSignal,
 ): Promise<MediaType> {
   const urlType = getUrlMediaType(url);
 
@@ -245,14 +264,19 @@ async function detectMediaType(
   }
 
   try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        ...headers,
-        Range: "bytes=0-0",
+    // Range プローブが無通信のまま固まらないよう、タイムアウトとキャンセルを連動させる。
+    const response = await fetchWithTimeout(
+      url,
+      {
+        method: "GET",
+        headers: {
+          ...headers,
+          Range: "bytes=0-0",
+        },
+        redirect: "follow",
       },
-      redirect: "follow",
-    });
+      { timeoutMs: FETCH_TIMEOUT_MS, signal }
+    );
 
     const mimeType = getMimeMediaType(
       response.headers.get("content-type")
@@ -283,6 +307,11 @@ async function detectMediaType(
       if (titleType) return titleType;
     }
   } catch (error) {
+    if (signal?.aborted) {
+      // ユーザーのキャンセルは握りつぶさず、そのまま中断として伝える
+      throw error;
+    }
+
     console.warn("[Download] GET probe failed:", error);
   }
 
@@ -402,6 +431,118 @@ async function directHlsDownload(options: {
   }
 }
 
+/**
+ * 直リンク動画（MP4/MOV など）のダウンロード。
+ *
+ * 回線変更（Wi-Fi ↔ モバイル、VPN 切替、IP 変更）直後は、古い接続につかまったまま
+ * ダウンロードが低速・停止することがあるため、次の対策を計う:
+ * - `sessionType: "foreground"`（既定の .background / nsurlsessiond による回線切替時の
+ *   バックオフ・スロットリングを避ける）
+ * - 無進捗（ストール）が DIRECT_DOWNLOAD_STALL_TIMEOUT_MS 続いたらその試行を打ち切る
+ * - ストールや一時的なネットワークエラーは最大 DIRECT_DOWNLOAD_MAX_RETRIES 回再試行する
+ * - mediaSource がある場合は再試行時に直リンクを解決し直す（回線変更で IP が変わると
+ *   auth_key 付き直リンクが 403 になることがあるため）
+ */
+async function directFileDownload(options: {
+  item: ScrapedItem;
+  url: string;
+  headers?: Record<string, string>;
+  outputFile: File;
+  selectedQuality?: DownloadQuality;
+  signal: AbortSignal;
+  isCancelled: () => boolean;
+  onProgress?: (progress: DownloadProgress) => void;
+  onLog?: (message: string) => void;
+}): Promise<void> {
+  const { item, outputFile, selectedQuality, signal, isCancelled } = options;
+  const report = options.onProgress;
+
+  // 画質を選んだURL固定ではない、遅延解決（mediaSource）の項目だけ再解決できる。
+  const canReResolve = !selectedQuality && isUsableMediaSource(item.mediaSource);
+
+  let downloadUrl = options.url;
+  let downloadHeaders = options.headers;
+
+  await retryWithBackoff(
+    {
+      maxRetries: DIRECT_DOWNLOAD_MAX_RETRIES,
+      retryDelayMs: DIRECT_DOWNLOAD_RETRY_DELAY_MS,
+      externalSignal: signal,
+      isCancelled,
+      // IP 縛りの署名付きURLが 401/403 になった場合も、再解決できるなら再試行する
+      shouldRetry: (error) =>
+        isRetryableDownloadError(error) ||
+        (canReResolve && isSignedUrlAuthError(error)),
+      onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+        options.onLog?.(
+          error instanceof StallTimeoutError
+            ? `[Download] stall timeout, retrying (${attempt}/${maxRetries}) after ${delayMs}ms`
+            : `[Download] retry (${attempt}/${maxRetries}) after ${delayMs}ms: ${
+                error instanceof Error ? error.message : String(error)
+              }`
+        );
+      },
+    },
+    async (attempt) => {
+      if (attempt > 0 && canReResolve) {
+        // 回線変更で IP が変わると、接続元 IP を含む auth_key 付き直リンクが
+        // 403 になることがあるため、再試行のたびに直リンクを解決し直す。
+        const refreshed = await resolveItemMedia(item);
+
+        if (refreshed) {
+          downloadUrl = refreshed.url;
+          downloadHeaders = refreshed.headers;
+        }
+      }
+
+      await runStallGuardedAttempt(
+        {
+          stallTimeoutMs: DIRECT_DOWNLOAD_STALL_TIMEOUT_MS,
+          externalSignal: signal,
+          isCancelled,
+        },
+        async ({ signal: attemptSignal, reportBytes }) => {
+          if (outputFile.exists) {
+            outputFile.delete();
+          }
+
+          // sessionType を "foreground" に固定する: expo-file-system の既定は
+          // .background（nsurlsessiond 管理）で、回線変更時にバックオフ・
+          // スロットリングされやすい。HLS セグメント取得と同じ foreground
+          // URLSession に揃える。
+          const task = File.createDownloadTask(downloadUrl, outputFile, {
+            headers: downloadHeaders,
+            signal: attemptSignal,
+            sessionType: "foreground",
+
+            onProgress: ({ bytesWritten, totalBytes }) => {
+              reportBytes(bytesWritten);
+
+              // expo-file-system は Content-Length が無い場合 totalBytes を -1 で返す。
+              const hasTotalBytes = Number.isFinite(totalBytes) && totalBytes > 0;
+
+              report?.({
+                stage: "downloading",
+                progress: hasTotalBytes
+                  ? bytesWritten / totalBytes
+                  : undefined,
+                bytesDownloaded: bytesWritten,
+                totalBytes: hasTotalBytes ? totalBytes : undefined,
+              });
+            },
+          });
+
+          await task.downloadAsync();
+        }
+      );
+    }
+  );
+
+  if (isCancelled()) {
+    throw new DownloadCancelledError();
+  }
+}
+
 export function downloadMedia(
   item: ScrapedItem,
   callbacks: DownloadCallbacks = {},
@@ -461,6 +602,7 @@ export function downloadMedia(
         url,
         headers,
         getTitleMediaType(item.title),
+        abortController.signal,
       );
 
       if (cancelled) {
@@ -486,18 +628,41 @@ export function downloadMedia(
         const resolution = await resolveHlsDownloadPlan(
           downloadUrl,
           async (playlistUrl) => {
-            const response = await fetch(playlistUrl, {
-              headers,
-              signal: abortController.signal,
-            });
+            // 回線変更直後の古い接続でプレイリスト取得が止まらないよう、
+            // タイムアウト付きで取得し、一時エラーなら再試行する。
+            return retryWithBackoff(
+              {
+                maxRetries: PLAYLIST_MAX_RETRIES,
+                retryDelayMs: PLAYLIST_RETRY_DELAY_MS,
+                externalSignal: abortController.signal,
+                isCancelled: () => cancelled,
+                onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+                  callbacks.onLog?.(
+                    `[Download] playlist retry (${attempt}/${maxRetries}) after ${delayMs}ms: ${
+                      error instanceof Error ? error.message : String(error)
+                    }`
+                  );
+                },
+              },
+              async () => {
+                const { response, text } = await fetchTextWithTimeout(
+                  playlistUrl,
+                  { headers },
+                  {
+                    timeoutMs: FETCH_TIMEOUT_MS,
+                    signal: abortController.signal,
+                  }
+                );
 
-            if (!response.ok) {
-              throw new Error(
-                `Playlist request failed: ${response.status}`
-              );
-            }
+                if (!response.ok) {
+                  throw new Error(
+                    `Playlist request failed: ${response.status}`
+                  );
+                }
 
-            return response.text();
+                return text;
+              }
+            );
           }
         );
 
@@ -566,34 +731,17 @@ export function downloadMedia(
           progress: 0,
         });
 
-        const task = File.createDownloadTask(
+        await directFileDownload({
+          item,
           url,
+          headers,
           outputFile,
-          {
-            headers,
-            signal: abortController.signal,
-
-            onProgress: ({ bytesWritten, totalBytes }) => {
-              // expo-file-system は Content-Length が無い場合 totalBytes を -1 で返す。
-              const hasTotalBytes = Number.isFinite(totalBytes) && totalBytes > 0;
-
-              report?.({
-                stage: "downloading",
-                progress: hasTotalBytes
-                  ? bytesWritten / totalBytes
-                  : undefined,
-                bytesDownloaded: bytesWritten,
-                totalBytes: hasTotalBytes ? totalBytes : undefined,
-              });
-            },
-          }
-        );
-
-        await task.downloadAsync();
-
-        if (cancelled) {
-          throw new DownloadCancelledError();
-        }
+          selectedQuality,
+          signal: abortController.signal,
+          isCancelled: () => cancelled,
+          onProgress: report,
+          onLog: callbacks.onLog,
+        });
       }
 
       if (cancelled) {
