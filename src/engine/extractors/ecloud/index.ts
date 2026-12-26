@@ -6,7 +6,7 @@ import type { EcloudClient, EcloudResource } from "../../clients/ecloud";
 import type { ScrapedItem } from "../../types";
 
 /**
- * Ecloud 共有リンク（www.ecloud.website / ecloud.website）用の抽出処理。
+ * Ecloud 共有リンク（www.ecloud.website / ecloud.website / ecloud-douga.com）用の抽出処理。
  *
  * Glamo（funchan666/Glamo）の共有リンクの流れに合わせている:
  * - URL の末尾セグメント（または ?url= に包まれた共有URLの末尾）が共有コード
@@ -19,9 +19,20 @@ import type { ScrapedItem } from "../../types";
 
 export const ECLOUD_SHARE_HOST = "ecloud.website";
 
+/** Ecloud の共有ページとして扱うホスト。ミラーを追加するときはここに1行足す */
+export const ECLOUD_SHARE_HOSTS = ["ecloud.website", "ecloud-douga.com"] as const;
+
+export function isHostOrSubdomain(hostname: string, baseHostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const base = baseHostname
+    .toLowerCase()
+    .replace(/^www\./, "")
+    .replace(/\.$/, "");
+  return host === base || host.endsWith(`.${base}`);
+}
+
 export function isEcloudHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === ECLOUD_SHARE_HOST || host.endsWith(`.${ECLOUD_SHARE_HOST}`);
+  return ECLOUD_SHARE_HOSTS.some((base) => isHostOrSubdomain(hostname, base));
 }
 
 /** 共有コード（landingPage）に使える文字列。ドットを含むページ名は除外する */
@@ -54,7 +65,18 @@ function lastPathSegment(pathname: string): string {
  * - 共有リダイレクト形式（?url=<共有URL>）は、Glamo の incomingLinkID と同じく
  *   6文字を超える末尾セグメントの先頭1文字を落としてから使う
  */
-export function parseEcloudShareCode(input: URL | string): string | null {
+export interface ParseEcloudShareCodeOptions {
+  /**
+   * 標準の Ecloud ホスト以外を許可するときの対象ホスト。
+   * フォールバックで利用者が Ecloud を選んだ未対応サイトにだけ使う。
+   */
+  hostname?: string;
+}
+
+export function parseEcloudShareCode(
+  input: URL | string,
+  options: ParseEcloudShareCodeOptions = {},
+): string | null {
   let parsed: URL;
 
   try {
@@ -64,7 +86,10 @@ export function parseEcloudShareCode(input: URL | string): string | null {
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  if (!isEcloudHost(parsed.hostname)) return null;
+  const hostAllowed = options.hostname
+    ? isHostOrSubdomain(parsed.hostname, options.hostname)
+    : isEcloudHost(parsed.hostname);
+  if (!hostAllowed) return null;
 
   const nestedRaw = parsed.searchParams.get("url");
   if (nestedRaw) {
@@ -85,6 +110,11 @@ export function parseEcloudShareCode(input: URL | string): string | null {
 }
 
 export interface EcloudExtractOptions {
+  /**
+   * 標準の Ecloud ホスト以外を許可するときの対象ホスト。
+   * フォールバックで利用者が Ecloud を選んだ未対応サイトにだけ使う。
+   */
+  hostname?: string;
   /** 1ページあたりの件数（既定 20） */
   pageSize?: number;
   /** 全フォルダを通じた API ページ取得数の上限（既定 50）。暴走防止 */
@@ -151,7 +181,10 @@ export async function extractEcloudShare(
   client: EcloudClient,
   options: EcloudExtractOptions = {},
 ): Promise<ScrapedItem[]> {
-  const shareCode = parseEcloudShareCode(url);
+  const shareCode = parseEcloudShareCode(
+    url,
+    options.hostname ? { hostname: options.hostname } : undefined,
+  );
 
   if (!shareCode) {
     throw new Error("Invalid Ecloud share URL");

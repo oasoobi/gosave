@@ -23,7 +23,9 @@ import {
   parseEcloudShareCode,
 } from "../extractors/ecloud";
 import { createEcloudAdapter, ecloudAdapter } from "../adapters/ecloud";
+import { ADAPTER_KINDS, createAdapterByKind } from "../adapters/ad-hoc";
 import { allAdapters, registerAllAdapters } from "../adapters";
+import type { Fetcher } from "../fetcher";
 import type { MediaSource, ScrapedItem } from "../types";
 import {
   getMediaIdentity,
@@ -1423,6 +1425,274 @@ eq(
   eq("e2e: playback url resolved for child", media?.url, "https://cdn.ecloud.website/play-1.m3u8");
   const mediaAgain = await resolveItemMedia(item, { ecloudClient: client });
   eq("e2e: second play resolves again", mediaAgain?.url, "https://cdn.ecloud.website/play-2.m3u8");
+}
+
+// ---------------------------------------------------------------
+// 13. ecloud-douga.com mirror host
+// ---------------------------------------------------------------
+{
+  eq("douga host: bare", isEcloudHost("ecloud-douga.com"), true);
+  eq("douga host: www", isEcloudHost("www.ecloud-douga.com"), true);
+  eq("douga host: subdomain", isEcloudHost("share.ecloud-douga.com"), true);
+  eq("douga host: lookalike prefix", isEcloudHost("not-ecloud-douga.com"), false);
+  eq("douga host: lookalike suffix", isEcloudHost("ecloud-douga.com.evil.example"), false);
+  eq("douga host: other tld", isEcloudHost("ecloud-douga.net"), false);
+
+  eq(
+    "douga code: bare host preserves exact case",
+    parseEcloudShareCode("https://ecloud-douga.com/irdl8D"),
+    "irdl8D",
+  );
+  eq(
+    "douga code: www host preserves exact case",
+    parseEcloudShareCode("https://www.ecloud-douga.com/irdl8D"),
+    "irdl8D",
+  );
+  eq(
+    "douga code: trailing slash",
+    parseEcloudShareCode("https://ecloud-douga.com/irdl8D/"),
+    "irdl8D",
+  );
+  eq(
+    "douga code: query and hash",
+    parseEcloudShareCode("https://ecloud-douga.com/irdl8D?from=app#top"),
+    "irdl8D",
+  );
+  eq(
+    "douga code: nested ?url= link",
+    parseEcloudShareCode(
+      "https://ecloud-douga.com/?url=https%3A%2F%2Fecloud-douga.com%2Firdl8D",
+    ),
+    "irdl8D",
+  );
+  eq(
+    "douga code: root has no code",
+    parseEcloudShareCode("https://ecloud-douga.com/"),
+    null,
+  );
+  eq(
+    "douga code: privacy page is rejected",
+    parseEcloudShareCode("https://ecloud-douga.com/privacy.html"),
+    null,
+  );
+  eq(
+    "douga code: lookalike host is rejected",
+    parseEcloudShareCode("https://ecloud-douga.com.evil.example/irdl8D"),
+    null,
+  );
+
+  eq(
+    "douga matches: bare host",
+    ecloudAdapter.matches(new URL("https://ecloud-douga.com/irdl8D")),
+    true,
+  );
+  eq(
+    "douga matches: www host with query",
+    ecloudAdapter.matches(new URL("https://www.ecloud-douga.com/irdl8D?x=1")),
+    true,
+  );
+  eq(
+    "douga matches: lookalike host is rejected",
+    ecloudAdapter.matches(new URL("https://not-ecloud-douga.com/irdl8D")),
+    false,
+  );
+  eq(
+    "douga matches: privacy page is rejected",
+    ecloudAdapter.matches(new URL("https://ecloud-douga.com/privacy.html")),
+    false,
+  );
+
+  const registry = new AdapterRegistry();
+  registerAllAdapters(registry);
+  eq(
+    "douga registry: resolves to ecloud adapter",
+    registry.resolve(new URL("https://ecloud-douga.com/irdl8D"))?.name,
+    "ecloud",
+  );
+}
+
+// ---------------------------------------------------------------
+// 14. fallback picker option + custom mirror host
+// ---------------------------------------------------------------
+{
+  ok(
+    "ad-hoc kinds: includes ecloud",
+    ADAPTER_KINDS.some((entry) => entry.kind === "ecloud"),
+  );
+
+  const customAdapter = createEcloudAdapter({ hostname: "custom-mirror.example" });
+  eq("ad-hoc ecloud: hostname normalized", customAdapter.hostname, "custom-mirror.example");
+  eq("ad-hoc ecloud: mode is direct", customAdapter.mode, "direct");
+  eq(
+    "ad-hoc ecloud: matches custom host",
+    customAdapter.matches(new URL("https://custom-mirror.example/irdl8D")),
+    true,
+  );
+  eq(
+    "ad-hoc ecloud: matches www custom host",
+    customAdapter.matches(new URL("https://www.custom-mirror.example/irdl8D/")),
+    true,
+  );
+  eq(
+    "ad-hoc ecloud: rejects lookalike host",
+    customAdapter.matches(new URL("https://custom-mirror.example.evil.test/irdl8D")),
+    false,
+  );
+  eq(
+    "ad-hoc ecloud: rejects other host",
+    customAdapter.matches(new URL("https://example.com/irdl8D")),
+    false,
+  );
+  eq(
+    "ad-hoc ecloud: custom extractor parses non-ecloud host",
+    parseEcloudShareCode("https://custom-mirror.example/irdl8D", {
+      hostname: "custom-mirror.example",
+    }),
+    "irdl8D",
+  );
+  eq(
+    "ad-hoc ecloud: parser still rejects custom host without option",
+    parseEcloudShareCode("https://custom-mirror.example/irdl8D"),
+    null,
+  );
+
+  const byKind = createAdapterByKind("ecloud", "www.custom-mirror.example");
+  eq("ad-hoc by kind: hostname strips www", byKind.hostname, "custom-mirror.example");
+  eq("ad-hoc by kind: mode is direct", byKind.mode, "direct");
+  eq(
+    "ad-hoc by kind: matches original URL host",
+    byKind.matches(new URL("https://www.custom-mirror.example/irdl8D")),
+    true,
+  );
+}
+
+{
+  // End-to-end: choose Ecloud in the fallback picker for a random mirror host.
+  // mode: "direct" must skip page HTML fetch and preserve the share code's exact case.
+  const { client, calls } = createMockEcloud((call) => {
+    if (call.url.pathname === LOGIN_PATH) return loginOk("token-custom");
+    if (call.url.pathname === INFO_PATH) {
+      eq(
+        "custom e2e: info externalLinks preserves case",
+        call.url.searchParams.get("externalLinks"),
+        "irdl8D",
+      );
+      return infoOk(videoResource({ name: "カスタム.mp4", landingPage: "irdl8D" }));
+    }
+    return { status: 404, body: { code: 404 } };
+  });
+
+  let htmlFetches = 0;
+  const forbiddenFetcher = {
+    load: async () => {
+      htmlFetches += 1;
+      throw new Error("HTML fetch should not be called in direct mode");
+    },
+  } as unknown as Fetcher;
+
+  const adapter = createEcloudAdapter({
+    hostname: "custom-mirror.example",
+    name: "ecloud",
+    client,
+  });
+  const registry = new AdapterRegistry();
+  registry.register(adapter);
+  const engine = new ScraperEngine({ registry, fetcher: forbiddenFetcher });
+
+  const result = await engine.scrape("https://www.custom-mirror.example/irdl8D");
+  eq("custom e2e: adapter id", result.adapterId, "ecloud");
+  eq("custom e2e: single item", result.items.length, 1);
+  eq("custom e2e: item linkId preserves case", result.items[0]?.mediaSource, {
+    provider: "ecloud",
+    linkId: "irdl8D",
+  });
+  eq("custom e2e: only login + info calls", calls.length, 2);
+  eq("custom e2e: no page HTML fetch", htmlFetches, 0);
+
+  // A custom adapter registered after a manual pick must resolve later URLs too.
+  eq(
+    "custom e2e: registry resolves www host",
+    registry.resolve(new URL("https://www.custom-mirror.example/irdl8D"))?.name,
+    "ecloud",
+  );
+  eq(
+    "custom e2e: registry rejects lookalike",
+    registry.resolve(new URL("https://custom-mirror.example.evil.test/irdl8D")),
+    undefined,
+  );
+}
+
+{
+  // End-to-end through the actual fallback picker factory (default client + stubbed fetch).
+  const originalFetch = globalThis.fetch;
+  const fetchedUrls: string[] = [];
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    _init?: RequestInit,
+  ): Promise<Response> => {
+    const urlString =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    fetchedUrls.push(urlString);
+    const path = new URL(urlString).pathname;
+    if (path === LOGIN_PATH) {
+      return jsonResponse({
+        code: 0,
+        msg: "",
+        data: {
+          userId: 1002345,
+          accessToken: "token-picker-e2e",
+          expiresTime: Date.now() + 3 * 24 * 60 * 60 * 1000,
+        },
+      });
+    }
+    if (path === INFO_PATH) {
+      return jsonResponse({
+        code: 0,
+        msg: "",
+        data: videoResource({ name: "ピッカー.mp4", landingPage: "irdl8D" }),
+      });
+    }
+    return jsonResponse({ code: 404 }, 404);
+  }) as typeof fetch;
+
+  try {
+    let htmlFetches = 0;
+    const forbiddenFetcher = {
+      load: async () => {
+        htmlFetches += 1;
+        throw new Error("HTML fetch should not be called in direct mode");
+      },
+    } as unknown as Fetcher;
+
+    const adapter = createAdapterByKind("ecloud", "www.some-random-domain.com");
+    const registry = new AdapterRegistry();
+    registry.register(adapter);
+    const engine = new ScraperEngine({ registry, fetcher: forbiddenFetcher });
+    const result = await engine.scrape("https://www.some-random-domain.com/irdl8D");
+
+    eq("picker e2e: single item", result.items.length, 1);
+    eq("picker e2e: linkId preserves case", result.items[0]?.mediaSource, {
+      provider: "ecloud",
+      linkId: "irdl8D",
+    });
+    eq("picker e2e: no page HTML fetch", htmlFetches, 0);
+    eq(
+      "picker e2e: info externalLinks preserves case",
+      new URL(fetchedUrls[1] ?? "https://invalid.test").searchParams.get("externalLinks"),
+      "irdl8D",
+    );
+    eq(
+      "picker e2e: registry selects manually picked adapter",
+      registry.resolve(new URL("https://www.some-random-domain.com/irdl8D"))?.hostname,
+      adapter.hostname,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 }
 
 // ---------------------------------------------------------------
