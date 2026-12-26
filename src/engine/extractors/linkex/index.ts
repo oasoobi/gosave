@@ -81,7 +81,8 @@ function toSafeInt(value: number | undefined, fallback: number, min: number) {
 /**
  * Linkex 共有フォルダの中身を再帰的にフラット展開し、動画を ScrapedItem に変換する。
  *
- * - サブフォルダは parent_id を使って再帰取得し、タイトルを「フォルダ名 / ファイル名」にする
+ * - サブフォルダは parent_id を使って再帰取得し、ファイルが属するフォルダの並びを folderPath に入れる
+ *   （ルート直下のファイルは folderPath なし、サブフォルダ内は ["親", "子"]。title はファイル名のまま）
  * - 同じフォルダIDは visitedFolderIds で一度しか処理しない（循環・重複防止）
  * - maxPages / maxFolders / maxDepth / maxItems の安全上限で暴走を止める
  * - 抽出時は /file/get を呼ばない（直リンクは再生・ダウンロード直前に遅延解決する）
@@ -172,10 +173,7 @@ export async function extractLinkexShare(
         if (seenFileIds.has(id)) continue;
         seenFileIds.add(id);
 
-        const title =
-          folder.path.length > 0
-            ? `${folder.path.join(" / ")} / ${name || "video"}`
-            : name || "video";
+        const title = name || "video";
         const cover =
           typeof raw.cover === "string" && raw.cover.trim().length > 0
             ? raw.cover.trim()
@@ -186,6 +184,7 @@ export async function extractLinkexShare(
           title,
           pageUrl,
           image: cover,
+          folderPath: folder.path.length > 0 ? [...folder.path] : undefined,
           mediaSource: {
             provider: "linkex",
             shareToken,
