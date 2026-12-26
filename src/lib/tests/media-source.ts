@@ -5,6 +5,7 @@
  */
 
 import type { ScrapedItem } from "../../engine/types";
+import { createEcloudClient } from "../../engine/clients/ecloud";
 import { createLinkexClient, LinkexApiError } from "../../engine/clients/linkex";
 import {
   buildDownloadFilename,
@@ -325,6 +326,75 @@ eq("sanitize: blank", sanitizeMediaFilename("   "), "video");
     buildDownloadFilename(undefined, "mov", 1700000000000),
     "video_1700000000000.mov",
   );
+}
+
+// ---- Ecloud lazy mediaSource (mock fetch; no real network) ----
+{
+  const ecloudSource = { provider: "ecloud" as const, linkId: "AbC123" };
+  const ecloudItem = item({
+    id: "VID001",
+    title: "clip.mp4",
+    mediaUrl: undefined,
+    mediaSource: ecloudSource,
+  });
+
+  eq("ecloud source: valid", isUsableMediaSource(ecloudSource), true);
+  eq("ecloud source: blank linkId", isUsableMediaSource({ provider: "ecloud", linkId: "  " }), false);
+  eq("ecloud source: key", getMediaSourceKey(ecloudSource), "ecloud:AbC123");
+  eq("ecloud resolvable: mediaSource only", hasResolvableMedia({ mediaSource: ecloudSource }), true);
+  eq(
+    "ecloud identity: prefers mediaSource",
+    getMediaIdentity({ mediaUrl: "https://stale", mediaSource: ecloudSource }),
+    "ecloud:AbC123",
+  );
+  eq("ecloud classify: remote", classifyItemShareSource({ mediaUrl: undefined, mediaSource: ecloudSource }), "remote");
+  eq("ecloud playable", hasPlayableMedia(ecloudItem), true);
+
+  let seq = 0;
+  const client = createEcloudClient({
+    deviceCode: "media-source-test",
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/app_tourist_login")) {
+        return new Response(
+          JSON.stringify({ code: 0, msg: "", data: { userId: "1", accessToken: "t", expiresTime: Date.now() + 3_600_000 } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      seq += 1;
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          msg: "",
+          data: {
+            netDiskInfo: {
+              isFolder: false,
+              name: "clip.mp4",
+              mimeType: "video/mp4",
+              landingPage: "AbC123",
+              m3u8Url: `https://cdn.ecloud.website/v${seq}.m3u8`,
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  const first = await resolveMediaSource(ecloudSource, { ecloudClient: client });
+  const second = await resolveMediaSource(ecloudSource, { ecloudClient: client });
+  eq("ecloud resolver: resolves direct url", first, "https://cdn.ecloud.website/v1.m3u8");
+  eq("ecloud resolver: resolves freshly on every call", second, "https://cdn.ecloud.website/v2.m3u8");
+
+  const resolved = await resolveItemMedia(
+    { mediaUrl: undefined, mediaSource: ecloudSource, mediaHeaders: { Referer: "https://www.ecloud.website/" } },
+    { ecloudClient: client },
+  );
+  eq("ecloud resolver: item url", resolved?.url, "https://cdn.ecloud.website/v3.m3u8");
+  eq("ecloud resolver: item headers kept", resolved?.headers, { Referer: "https://www.ecloud.website/" });
+
+  const queue = [{ item: { mediaUrl: undefined, mediaSource: ecloudSource }, status: "queued" }];
+  eq("ecloud active download: uses source key", getActiveDownloadUrls(queue).has("ecloud:AbC123"), true);
 }
 
 // ---- summary ----
