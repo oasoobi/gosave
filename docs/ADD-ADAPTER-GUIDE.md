@@ -304,6 +304,27 @@ export const NAMEAdapter = createClipsPageAdapter({
 
 ---
 
+### F. 独自（direct）: ページHTMLを取得せず API を直接叩く（例: Linkex）
+
+共有URLのパスからトークンを取り出し、外部APIを直接呼び出す方式。`mode: "direct"` にすると
+Engine はページHTMLを取得せず、URL だけを `extract` に渡す。
+
+- 参考実装: `engine/adapters/linkex/index.ts` / `engine/extractors/linkex/index.ts` / `engine/clients/linkex/index.ts`
+- 抽出時は直リンク（`/file/get`）を解決せず、`ScrapedItem.mediaSource` に参照情報だけを入れる
+  （`mediaUrl` は空のまま。auth_key 付きURLは保存しない）
+- 再生・ダウンロード・共有の直前に `resolveItemMedia()`（`src/lib/media-resolver.ts`）で直リンクを解決する
+- 遅延解決の項目は `mediaUrl` が空でも「再生可能・ダウンロード可能」と判定される
+  （`src/lib/media-source-rules.ts` の `hasResolvableMedia`、`hasPlayableMedia`、`planHomeDownload` など）
+- タイトル末尾の拡張子（`.mov` など）は保存ファイル名に使われる（`src/engine/media-filename.ts`）
+
+```ts
+import { createLinkexAdapter } from "@/engine/adapters/linkex";
+
+export const linkexAdapter = createLinkexAdapter(); // mode: "direct"
+```
+
+---
+
 ## 5. ハマりやすい点
 
 1. **`adapters/index.ts` への登録漏れ**

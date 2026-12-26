@@ -104,7 +104,12 @@ export const ItemThumbnail = React.memo(function ItemThumbnail({
     return { ...PREVIEW_BASE, width: s.width, height: s.height };
   }, [currentResult]);
 
-  const onCopy = useCallback(() => setStringAsync(item.mediaUrl!), [item.mediaUrl]);
+  // Linkex など遅延解決の項目は直リンクURLを持たないので、共有ページのURLをコピーする
+  const copyTarget = item.mediaUrl ?? item.pageUrl;
+  const onCopy = useCallback(
+    () => setStringAsync(copyTarget),
+    [copyTarget],
+  );
   const onOpen = useCallback(() => Linking.openURL(item.pageUrl), [item.pageUrl]);
   const onSave = useCallback(() => void saveImage(uri), [uri]);
   const onShare = useCallback(() => void shareImage(uri), [uri]);

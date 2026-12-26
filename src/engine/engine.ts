@@ -92,6 +92,17 @@ export class ScraperEngine {
     adapter: ScraperAdapter,
     url: URL,
   ): Promise<ScrapeDocument> {
+    if (adapter.mode === "direct") {
+      // ページHTMLを取りに行かず、URLだけをアダプタの extract に渡す。
+      // 共有URLからトークンを取り出して API を直接叩くタイプ（例: Linkex）向け。
+      return {
+        url: url.toString(),
+        html: "",
+        title: "",
+        mode: "fetch",
+      };
+    }
+
     if (adapter.mode === "webview") {
       if (!this.webViewLoader) {
         throw new Error(

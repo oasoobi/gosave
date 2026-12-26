@@ -51,6 +51,15 @@ import {
   shouldStartVerticalDismiss,
 } from "@/lib/player-dismiss";
 import {
+  resolveItemMedia,
+  type ResolvedMedia,
+} from "@/lib/media-resolver";
+import {
+  getPlaybackItemKey,
+  hasResolvableMedia,
+  isLocalMediaUrl,
+} from "@/lib/media-source-rules";
+import {
   clampItemIndex,
   getPageIndexForOffset,
   type PlayableScrapedItem,
@@ -249,7 +258,8 @@ const SlideThumbnail = React.memo(function SlideThumbnail({
 });
 
 type ActiveSlideProps = {
-  item: PlayableScrapedItem;
+  /** 解決済みの再生URL（Linkex などは /file/get の直リンク、通常動画は mediaUrl） */
+  source: ResolvedMedia;
   width: number;
   height: number;
   onPlayerReady: (player: VideoPlayer) => void;
@@ -260,7 +270,7 @@ type ActiveSlideProps = {
 };
 
 function ActiveSlide({
-  item,
+  source,
   width,
   height,
   onPlayerReady,
@@ -286,7 +296,7 @@ function ActiveSlide({
   };
 
   const player = useVideoPlayer(
-    { uri: item.mediaUrl, headers: item.mediaHeaders },
+    { uri: source.url, headers: source.headers },
     (p) => {
       // 音量は iOS のシステム音量（VolumeManager）で制御するため、
       // プレーヤー側は最大のままでシステム音量と二重に掛からないようにする
@@ -359,7 +369,10 @@ function ActiveSlide({
   }, [player, revealVideo]);
 
   return (
-    <Animated.View style={{ width, height, opacity: videoOpacity }}>
+    <Animated.View
+      pointerEvents="none"
+      style={{ width, height, opacity: videoOpacity }}
+    >
       <VideoView
         player={player}
         style={{ flex: 1 }}
@@ -417,6 +430,84 @@ export function VideoPlayerModal({
   const { addDownload } = useDownloadQueue();
 
   const listRef = useRef<FlatList<PlayableScrapedItem>>(null);
+
+  // ----------------------------------------
+  // 再生URLの遅延解決（Linkex など mediaSource を持つ項目）
+  // ----------------------------------------
+
+  const currentItemKey = currentItem ? getPlaybackItemKey(currentItem) : "";
+
+  // mediaUrl をそのまま持つ項目は同期的に再生できる（state・通信不要）
+  const directSource = useMemo<ResolvedMedia | null>(() => {
+    if (!currentItem || currentItem.mediaSource) return null;
+    const url = currentItem.mediaUrl?.trim();
+    return url ? { url, headers: currentItem.mediaHeaders } : null;
+  }, [currentItem]);
+
+  const [resolvedMedia, setResolvedMedia] = useState<{
+    key: string;
+    media: ResolvedMedia;
+  } | null>(null);
+  const [mediaResolveError, setMediaResolveError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [resolveAttempt, setResolveAttempt] = useState(0);
+  // スワイプで別の動画に切り替わったあとに古い解決結果が届いても使わない通し番号
+  const resolveSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!currentItem) return;
+
+    const key = getPlaybackItemKey(currentItem);
+    const seq = ++resolveSeqRef.current;
+
+    // 直リンクURLを持つだけの項目は同期で再生できるので追加の通信はしない
+    if (!currentItem.mediaSource) {
+      const url = currentItem.mediaUrl?.trim();
+      if (url) {
+        setResolvedMedia(null);
+        setMediaResolveError(null);
+        return;
+      }
+    }
+
+    // 遅延解決: 再生直前に /file/get で auth_key 付きの直リンクを取得する
+    setResolvedMedia(null);
+    setMediaResolveError(null);
+
+    resolveItemMedia(currentItem)
+      .then((media) => {
+        if (resolveSeqRef.current !== seq) return; // 別の動画へ切り替わった
+        if (!media) {
+          setMediaResolveError({
+            key,
+            message: "再生できる動画URLがありません。",
+          });
+          return;
+        }
+        setResolvedMedia({ key, media });
+      })
+      .catch((error) => {
+        if (resolveSeqRef.current !== seq) return;
+        setMediaResolveError({
+          key,
+          message:
+            error instanceof Error && error.message
+              ? error.message
+              : "動画を読み込めませんでした。",
+        });
+      });
+  }, [currentItem, resolveAttempt]);
+
+  const currentSource =
+    directSource ??
+    (resolvedMedia?.key === currentItemKey ? resolvedMedia.media : null);
+  const currentResolveError =
+    mediaResolveError?.key === currentItemKey
+      ? mediaResolveError.message
+      : null;
+  const mediaResolving = !currentSource && !currentResolveError;
 
   // 最新値を参照するための ref（イベントハンドラは描画をまたいで同じ関数を使う）
   const currentIndexRef = useRef(currentIndex);
@@ -1007,7 +1098,7 @@ export function VideoPlayerModal({
 
   const keyExtractor = useCallback(
     (item: PlayableScrapedItem, itemIndex: number) =>
-      `${itemIndex}:${item.id}:${item.mediaUrl}`,
+      `${itemIndex}:${getPlaybackItemKey(item)}`,
     [],
   );
 
@@ -1055,7 +1146,7 @@ export function VideoPlayerModal({
   if (!currentItem) return null;
 
   // アプリ内ライブラリの動画（ローカルファイル）は保存済みなのでダウンロードボタンを出さない
-  const isLocalItem = currentItem.mediaUrl.startsWith("file://");
+  const isLocalItem = isLocalMediaUrl(currentItem.mediaUrl);
   // ライブラリから開いたローカル動画だけ、共有の隣に「ライブラリから削除」ボタンを出す
   const showDeleteButton = isLocalItem && !!onDeleteItem;
 
@@ -1150,17 +1241,21 @@ export function VideoPlayerModal({
 
   const handleDownload = async () => {
     // アプリ内ライブラリの動画（ローカルファイル）は保存済みなので何もしない
-    if (!currentItem.mediaUrl || currentItem.mediaUrl.startsWith("file://")) return;
+    if (!hasResolvableMedia(currentItem) || isLocalItem) return;
 
     try {
-      const isHls = /\.m3u8(?:$|[?#])/i.test(currentItem.mediaUrl);
+      // Linkex など mediaUrl を持たない項目はキューに入れるだけでよい。
+      // 実際の直リンクは downloadMedia がダウンロード開始直前に解決する。
+      const directUrl = currentItem.mediaUrl;
+      const isHls = !!directUrl && /\.m3u8(?:$|[?#])/i.test(directUrl);
       if (!isHls) {
         addDownload(currentItem);
         return;
       }
+      if (!directUrl) return;
 
       const result = await getHlsQualities(
-        currentItem.mediaUrl,
+        directUrl,
         currentItem.mediaHeaders,
       );
 
@@ -1219,13 +1314,13 @@ export function VideoPlayerModal({
 
   // ファイル直接共有
   const handleShare = async () => {
-    if (!currentItem.mediaUrl || sharing || downloading) return;
+    if (!hasResolvableMedia(currentItem) || sharing || downloading) return;
 
-    const mediaUrl = currentItem.mediaUrl;
-    const isLocalFile = mediaUrl.startsWith("file://");
+    const directUrl = currentItem.mediaUrl;
+    const isLocalFile = isLocalMediaUrl(directUrl);
 
-    if (!isLocalFile) {
-      const isHls = /\.m3u8(?:$|[?#])/i.test(mediaUrl);
+    if (directUrl && !isLocalFile) {
+      const isHls = /\.m3u8(?:$|[?#])/i.test(directUrl);
       if (isHls) {
         Alert.alert(
           "共有できません",
@@ -1243,28 +1338,40 @@ export function VideoPlayerModal({
         return;
       }
 
+      if (isLocalFile && directUrl) {
+        const ext = getShareVideoExtension(directUrl, currentItem.title);
+        const shareOptions = {
+          mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
+          UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
+        };
+        // ライブラリ内のローカルファイルはコピーも削除もせず、そのファイルを直接共有する。
+        // dest は未設定のままなので finally でも何も削除されない。
+        await Sharing.shareAsync(directUrl, shareOptions);
+        return;
+      }
+
+      // リモート動画は再生・ダウンロードと同じように、共有直前に直リンクを解決する
+      const resolved = await resolveItemMedia(currentItem);
+      if (!resolved) {
+        Alert.alert("共有できません", "動画URLを取得できませんでした。");
+        return;
+      }
+
       const filename = getShareVideoFilename(
-        mediaUrl,
+        resolved.url,
         currentItem.title,
       );
-      const ext = getShareVideoExtension(mediaUrl, currentItem.title);
+      const ext = getShareVideoExtension(resolved.url, currentItem.title);
       const shareOptions = {
         mimeType: ext === "mov" ? "video/quicktime" : "video/mp4",
         UTI: ext === "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4",
       };
 
-      if (isLocalFile) {
-        // ライブラリ内のローカルファイルはコピーも削除もせず、そのファイルを直接共有する。
-        // dest は未設定のままなので finally でも何も削除されない。
-        await Sharing.shareAsync(mediaUrl, shareOptions);
-        return;
-      }
-
       dest = new File(Paths.cache, filename);
       if (dest.exists) dest.delete();
 
-      const file = await File.downloadFileAsync(mediaUrl, dest, {
-        headers: currentItem.mediaHeaders,
+      const file = await File.downloadFileAsync(resolved.url, dest, {
+        headers: resolved.headers,
       });
 
       await Sharing.shareAsync(file.uri, shareOptions);
@@ -1315,7 +1422,7 @@ export function VideoPlayerModal({
   const runDeleteItem = async (target: PlayableScrapedItem) => {
     if (!onDeleteItem) return;
     // ローカルファイル（アプリ内ライブラリ）だけを削除の対象にする
-    if (!target.mediaUrl.startsWith("file://")) return;
+    if (!isLocalMediaUrl(target.mediaUrl)) return;
 
     deletingRef.current = true;
     setDeleting(true);
@@ -1339,7 +1446,7 @@ export function VideoPlayerModal({
     const target = currentItem;
     if (!target) return;
     // ホームタブの検索結果（リモートの動画）は削除しない
-    if (!target.mediaUrl.startsWith("file://")) return;
+    if (!isLocalMediaUrl(target.mediaUrl)) return;
 
     pauseForDeleteConfirm();
     Alert.alert(
@@ -1450,17 +1557,19 @@ export function VideoPlayerModal({
               transform: [{ translateX: videoTranslateX }],
             }}
           >
-            <ActiveSlide
-              key={`${currentItem.id}:${currentItem.mediaUrl}`}
-              item={currentItem}
-              width={width}
-              height={height}
-              onPlayerReady={handlePlayerReady}
-              onPlayerRelease={handlePlayerRelease}
-              onPlayingChange={handlePlayingChange}
-              onTimeUpdate={handleTimeUpdate}
-              onPlayToEnd={handlePlayToEnd}
-            />
+            {currentSource && (
+              <ActiveSlide
+                key={currentItemKey}
+                source={currentSource}
+                width={width}
+                height={height}
+                onPlayerReady={handlePlayerReady}
+                onPlayerRelease={handlePlayerRelease}
+                onPlayingChange={handlePlayingChange}
+                onTimeUpdate={handleTimeUpdate}
+                onPlayToEnd={handlePlayToEnd}
+              />
+            )}
           </Animated.View>
         </Animated.View>
 
@@ -1725,6 +1834,43 @@ export function VideoPlayerModal({
             </View>
           </View>
         </Animated.View>
+
+        {/* 再生URLの遅延解決中・失敗時の表示。コントロールより手前に重ね、
+            失敗時の「再試行」ボタンをタップできるようにする（それ以外の場所は下へ通す） */}
+        {(mediaResolving || currentResolveError) && (
+          <View
+            pointerEvents="box-none"
+            className="absolute inset-0 items-center justify-center px-8"
+          >
+            {mediaResolving ? (
+              <View
+                pointerEvents="none"
+                className="items-center justify-center"
+              >
+                <ActivityIndicator color="white" />
+                <Text className="mt-3 text-[13px] font-medium text-white/85">
+                  動画を準備中…
+                </Text>
+              </View>
+            ) : (
+              <View className="items-center justify-center">
+                <Text className="mb-4 text-center text-[14px] font-medium leading-5 text-white">
+                  {currentResolveError}
+                </Text>
+                <Pressable
+                  onPress={() => setResolveAttempt((n) => n + 1)}
+                  accessibilityRole="button"
+                  accessibilityLabel="再試行"
+                  className="rounded-full bg-white/15 px-6 py-2.5"
+                >
+                  <Text className="text-[14px] font-semibold text-white">
+                    再試行
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
 
         {/* Download progress */}
         {downloading && (

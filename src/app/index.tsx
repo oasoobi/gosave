@@ -28,6 +28,7 @@ import {
   initialHomeTabTapState,
   registerHomeTabTap,
 } from "@/lib/home-tab-reset";
+import { hasResolvableMedia } from "@/lib/media-source-rules";
 import {
   areAllSelected,
   clearSelectedIds,
@@ -125,7 +126,8 @@ export default function HomeScreen() {
 
   const openItem = useCallback(
     (item: ScrapedItem) => {
-      if (!item.mediaUrl) return;
+      // mediaUrl が空でも mediaSource（Linkex など）があれば再生できる
+      if (!hasResolvableMedia(item)) return;
       const index = findItemIndex(playableItems, item);
       if (index >= 0) setSelectedIndex(index);
     },

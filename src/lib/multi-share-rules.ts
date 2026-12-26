@@ -1,5 +1,6 @@
-import type { ScrapedItem } from "../engine/types";
+import type { MediaSource, ScrapedItem } from "../engine/types";
 import { isUriInsideDirectory } from "./app-library-rules";
+import { isUsableMediaSource } from "./media-source-rules";
 import {
   MULTI_SHARE_TEMP_DIR_PREFIX,
   isMultiShareTempDirName,
@@ -133,7 +134,9 @@ export type HomeShareTarget =
   | {
       kind: "remote";
       title: string;
-      mediaUrl: string;
+      /** 直リンクURL。Linkex など遅延解決の項目は空で mediaSource だけを持つ */
+      mediaUrl?: string;
+      mediaSource?: MediaSource;
       headers?: Record<string, string>;
     };
 
@@ -147,14 +150,26 @@ export function createHomeShareTargets(
   const targets: HomeShareTarget[] = [];
 
   for (const { item, kind } of jobs) {
-    const mediaUrl = item.mediaUrl?.trim();
-    if (!mediaUrl) continue;
-
     const title = item.title || "動画";
+    const mediaUrl = item.mediaUrl?.trim();
 
     if (kind === "local") {
-      targets.push({ kind: "local", title, uri: mediaUrl });
-    } else {
+      if (mediaUrl) targets.push({ kind: "local", title, uri: mediaUrl });
+      continue;
+    }
+
+    if (isUsableMediaSource(item.mediaSource)) {
+      // 遅延解決の項目は参照情報だけを持たせ、共有直前に直リンクを解決する
+      targets.push({
+        kind: "remote",
+        title,
+        mediaSource: item.mediaSource,
+        headers: item.mediaHeaders,
+      });
+      continue;
+    }
+
+    if (mediaUrl) {
       targets.push({
         kind: "remote",
         title,

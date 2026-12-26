@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useRef, useCallback, useEff
 import { downloadMedia, DownloadProgress, DownloadHandle } from "@/engine/download";
 import type { ScrapedItem } from "@/engine/types";
 import { retainDownloadSize } from "@/lib/download-size";
+import { getMediaIdentity } from "@/lib/media-source-rules";
 import { useSettings } from "@/contexts/SettingsContext";
 import type { SaveDestination } from "@/lib/app-settings-rules";
 
@@ -52,7 +53,8 @@ export const DownloadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
     queueIdSeqRef.current += items.length;
 
     const newItems: QueueItem[] = items.map((item, index) => ({
-      id: `${item.mediaUrl ?? item.id}_${now}_${startSeq + index}`,
+      // Linkex など遅延解決の項目は直リンクURLを持たないので、参照情報のキーをIDに使う
+      id: `${getMediaIdentity(item) ?? item.id}_${now}_${startSeq + index}`,
       item,
       quality,
       destination: saveDestination,

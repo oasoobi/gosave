@@ -5,8 +5,10 @@ import {
   isMultiShareNativeAvailable,
   shareMultipleFilesWithNativeSheet,
 } from "../../modules/multi-share";
-import type { ScrapedItem } from "@/engine/types";
+import type { MediaSource, ScrapedItem } from "@/engine/types";
 import { isUriInsideDirectory } from "@/lib/app-library-rules";
+import { resolveMediaSource } from "@/lib/media-resolver";
+import { isUsableMediaSource } from "@/lib/media-source-rules";
 import {
   buildShareTempFilename,
   createMultiShareSessionDirName,
@@ -173,16 +175,63 @@ function createRemoteVideoShareJob(
 }
 
 /**
+ * 遅延解決（Linkex など）のリモート動画を共有するジョブ。
+ * prepare のたびに直リンクを解決し（auth_key 付きURLは保持しない）、
+ * 一時ファイルへダウンロードして共有後に削除する。
+ */
+function createLazyRemoteVideoShareJob(
+  title: string,
+  mediaSource: MediaSource,
+  headers?: Record<string, string>,
+): ShareJob {
+  // 拡張子はタイトル（ファイル名）から決める。直リンクURLには拡張子がないため。
+  const ext = getShareVideoExtension("", title);
+
+  return {
+    title,
+    shareOptions: getVideoShareOptions(ext),
+    prepare: async () => {
+      const mediaUrl = await resolveMediaSource(mediaSource);
+      const filename = getShareVideoFilename(mediaUrl, title);
+      const dest = new File(Paths.cache, filename);
+      if (dest.exists) dest.delete();
+
+      const file = await File.downloadFileAsync(mediaUrl, dest, {
+        headers,
+        idempotent: true,
+      });
+
+      const cleanup = () => {
+        try {
+          if (file.exists && isUriInsideDirectory(file.uri, Paths.cache.uri)) {
+            file.delete();
+          }
+        } catch (error) {
+          console.warn("[Share] temporary file cleanup failed:", error);
+        }
+      };
+
+      return { uri: file.uri, cleanup };
+    },
+  };
+}
+
+/**
  * ホームの結果一覧の動画を共有するジョブ（フォールバックの順次共有用）。
  * - リモート動画: Paths.cache に一時ダウンロードして共有し、共有後に一時ファイルを削除する
  * - file://: そのまま共有する（削除しない）
+ * - Linkex など遅延解決の項目: 共有直前に直リンクを解決する
  * - HLS・URL なし: null（呼び出し側が planHomeShare で事前に除外する）
  */
 export function createHomeVideoShareJob(item: ScrapedItem): ShareJob | null {
+  const title = item.title || "動画";
+
+  if (isUsableMediaSource(item.mediaSource)) {
+    return createLazyRemoteVideoShareJob(title, item.mediaSource, item.mediaHeaders);
+  }
+
   const mediaUrl = item.mediaUrl?.trim();
   if (!mediaUrl) return null;
-
-  const title = item.title || "動画";
 
   if (/^file:\/\//i.test(mediaUrl)) {
     return createLocalVideoShareJob(title, mediaUrl);
@@ -191,6 +240,25 @@ export function createHomeVideoShareJob(item: ScrapedItem): ShareJob | null {
   if (isHlsMediaUrl(mediaUrl)) return null;
 
   return createRemoteVideoShareJob(title, mediaUrl, item.mediaHeaders);
+}
+
+/** 一括共有ターゲット（リモート）を、共有ジョブに変換する */
+function createRemoteTargetShareJob(
+  target: Extract<HomeShareTarget, { kind: "remote" }>,
+): ShareJob {
+  if (isUsableMediaSource(target.mediaSource)) {
+    return createLazyRemoteVideoShareJob(
+      target.title,
+      target.mediaSource,
+      target.headers,
+    );
+  }
+
+  return createRemoteVideoShareJob(
+    target.title,
+    target.mediaUrl ?? "",
+    target.headers,
+  );
 }
 
 /** この端末で共有シートを開けるか（expo-sharing）。 */
@@ -283,11 +351,7 @@ async function shareHomeTargetsSequentially(
   const jobs: ShareJob[] = targets.map((target) =>
     target.kind === "local"
       ? createLocalVideoShareJob(target.title, target.uri)
-      : createRemoteVideoShareJob(
-          target.title,
-          target.mediaUrl,
-          target.headers,
-        ),
+      : createRemoteTargetShareJob(target),
   );
 
   const result = await shareJobsSequentially(jobs, {
@@ -405,10 +469,7 @@ export async function shareHomeTargets(
         continue;
       }
 
-      const filename = buildShareTempFilename(
-        downloadIndex,
-        getShareVideoFilename(target.mediaUrl, target.title),
-      );
+      const fileIndex = downloadIndex;
       downloadIndex += 1;
 
       onProgress?.({
@@ -424,8 +485,22 @@ export async function shareHomeTargets(
       }
 
       try {
+        // Linkex など遅延解決の項目は、ダウンロード直前に直リンクを解決する
+        const mediaUrl = isUsableMediaSource(target.mediaSource)
+          ? await resolveMediaSource(target.mediaSource)
+          : (target.mediaUrl ?? "");
+
+        if (isCancelled?.() || signal?.aborted) {
+          cancelled = true;
+          break;
+        }
+
+        const filename = buildShareTempFilename(
+          fileIndex,
+          getShareVideoFilename(mediaUrl, target.title),
+        );
         const dest = new File(sessionDir, filename);
-        const file = await File.downloadFileAsync(target.mediaUrl, dest, {
+        const file = await File.downloadFileAsync(mediaUrl, dest, {
           headers: target.headers,
           idempotent: true,
           signal,
