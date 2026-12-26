@@ -1,5 +1,4 @@
 import {
-  GlassView,
   isGlassEffectAPIAvailable,
   isLiquidGlassAvailable,
 } from "expo-glass-effect";
@@ -7,14 +6,12 @@ import React from "react";
 import {
   ActivityIndicator,
   Platform,
-  PlatformColor,
   Pressable,
-  StyleSheet,
   Text,
   View,
 } from "react-native";
 
-import { useTheme } from "@/hooks/use-theme";
+import { GlassView } from "@/components/glass-view";
 import {
   formatMultiShareProgressDetail,
   getMultiShareProgressTitle,
@@ -25,6 +22,8 @@ const hasGlass =
   Platform.OS === "ios" &&
   isLiquidGlassAvailable() &&
   isGlassEffectAPIAvailable();
+
+const PILL = "flex-row items-center gap-[10px] max-w-full rounded-[22px] px-[14px] py-[10px]";
 
 type Props = {
   progress: MultiShareProgressState;
@@ -40,8 +39,6 @@ type Props = {
  * 下端の選択操作バーの上に浮かせる。
  */
 export function ShareProgressPill({ progress, bottom, onCancel }: Props) {
-  const theme = useTheme();
-
   const title = getMultiShareProgressTitle(progress);
   const detail = formatMultiShareProgressDetail(progress);
   const showCancel = progress.phase !== "opening" && onCancel != null;
@@ -49,15 +46,15 @@ export function ShareProgressPill({ progress, bottom, onCancel }: Props) {
   const content = (
     <>
       <ActivityIndicator size="small" />
-      <View style={styles.texts}>
+      <View className="shrink gap-[1px]">
         <Text
-          style={[styles.title, { color: theme.text }]}
+          className="text-[14px] font-semibold text-text"
           numberOfLines={1}
         >
           {title}
         </Text>
         {detail.length > 0 && (
-          <Text style={[styles.progress, { color: theme.textSecondary }]}>
+          <Text className="text-[12px] font-medium text-text-secondary">
             {detail}
           </Text>
         )}
@@ -68,64 +65,29 @@ export function ShareProgressPill({ progress, bottom, onCancel }: Props) {
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="共有を中止"
-          style={({ pressed }) => pressed && styles.pressed}
+          className="active:opacity-55"
         >
-          <Text style={styles.cancel}>中止</Text>
+          <Text className="text-[15px] font-semibold text-[platformColor(systemRed)]">
+            中止
+          </Text>
         </Pressable>
       )}
     </>
   );
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { bottom }]}>
+    <View
+      pointerEvents="box-none"
+      className="absolute left-[16px] right-[16px] items-start"
+      style={{ bottom }}
+    >
       {hasGlass ? (
-        <GlassView glassEffectStyle="regular" style={styles.pill}>
+        <GlassView glassEffectStyle="regular" className={PILL}>
           {content}
         </GlassView>
       ) : (
-        <View style={[styles.pill, styles.pillFallback]}>{content}</View>
+        <View className={`${PILL} bg-[rgba(120,120,128,0.32)]`}>{content}</View>
       )}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    alignItems: "flex-start",
-  },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    maxWidth: "100%",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 22,
-  },
-  pillFallback: {
-    backgroundColor: "rgba(120,120,128,0.32)",
-  },
-  texts: {
-    flexShrink: 1,
-    gap: 1,
-  },
-  title: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  progress: {
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  cancel: {
-    color: PlatformColor("systemRed"),
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  pressed: {
-    opacity: 0.55,
-  },
-});

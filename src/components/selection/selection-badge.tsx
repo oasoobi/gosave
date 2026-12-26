@@ -1,7 +1,7 @@
 import { Host, Image } from "@expo/ui/swift-ui";
 import { frame, glassEffect, padding } from "@expo/ui/swift-ui/modifiers";
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 
 type Props = {
   selected: boolean;
@@ -17,7 +17,9 @@ export function SelectionBadge({ selected, size = 22 }: Props) {
   const iconSize = Math.round(size * 0.5);
 
   return (
-    <View pointerEvents="none" style={styles.row}>
+    <View
+      pointerEvents="none"
+      className="absolute left-0 right-0 bottom-[4px] items-center p-[4px]">
       <Host style={{ width: size, height: size }}>
         <Image
           systemName="checkmark"
@@ -38,14 +40,3 @@ export function SelectionBadge({ selected, size = 22 }: Props) {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  row: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 4,
-    alignItems: "center",
-    padding: 4
-  },
-});

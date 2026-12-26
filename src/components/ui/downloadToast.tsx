@@ -1,9 +1,10 @@
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, PanResponder, PlatformColor, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, PanResponder, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
+import { GlassView } from '@/components/glass-view';
 import { useDownloadQueue } from '@/contexts/DownloadQueueContext';
 
 type Notice = { title: string; body: string; image?: string };
@@ -130,26 +131,31 @@ export function DownloadToast() {
     <FullWindowOverlay>
       <Animated.View
         {...pan.panHandlers}
-        style={[styles.wrap, { top: insets.top + 4, transform: [{ translateY: y }] }]}
+        className="absolute left-[12px] right-[12px]"
+        style={{ top: insets.top + 4, transform: [{ translateY: y }] }}
       >
-        <Card style={[styles.card, !glass && styles.solid]}　isInteractive>
-          {notice.image && <Image source={{ uri: notice.image }} style={styles.thumb} />}
-          <View style={styles.texts}>
-            <Text numberOfLines={1} style={styles.title}>{notice.title}</Text>
-            <Text numberOfLines={1} style={styles.body}>{notice.body}</Text>
+        <Card
+          className={`flex-row items-center gap-[12px] rounded-[26px] p-[14px] ${
+            glass ? '' : 'bg-[platformColor(secondarySystemBackground)]'
+          }`}
+          isInteractive
+        >
+          {notice.image && (
+            <Image
+              source={{ uri: notice.image }}
+              style={{ width: 40, height: 40, borderRadius: 9 }}
+            />
+          )}
+          <View className="flex-1 gap-[2px]">
+            <Text numberOfLines={1} className="text-[15px] font-semibold text-[platformColor(label)]">
+              {notice.title}
+            </Text>
+            <Text numberOfLines={1} className="text-[14px] text-[platformColor(label)]">
+              {notice.body}
+            </Text>
           </View>
         </Card>
       </Animated.View>
     </FullWindowOverlay>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 12, right: 12 },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 26 },
-  solid: { backgroundColor: PlatformColor('secondarySystemBackground') },
-  thumb: { width: 40, height: 40, borderRadius: 9 },
-  texts: { flex: 1, gap: 2 },
-  title: { fontSize: 15, fontWeight: '600', color: PlatformColor('label') },
-  body: { fontSize: 14, color: PlatformColor('label') },
-});
