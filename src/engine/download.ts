@@ -7,6 +7,13 @@ import {
 
 import type { ScrapedItem } from "@/engine/types";
 import { saveToAppLibrary } from "@/lib/app-library";
+import { resolveItemMedia, type ResolvedMedia } from "@/lib/media-resolver";
+import {
+  buildDownloadFilename,
+  getVideoExtensionFromName,
+  getVideoExtensionFromUrl,
+  type KnownVideoExtension,
+} from "@/engine/media-filename";
 import { isUriInsideDirectory, type LibraryEntry } from "@/lib/app-library-rules";
 import type { SaveDestination } from "@/lib/app-settings-rules";
 import { resolveHlsDownloadPlan } from "./hls";
@@ -175,25 +182,30 @@ export async function getHlsQualities(
   return qualities;
 }
 
-function getExtension(url: string): string {
-  try {
-    const pathname = new URL(url).pathname;
-    return pathname.split(".").pop()?.toLowerCase() ?? "";
-  } catch {
-    return "";
-  }
+const DOWNLOADABLE_MEDIA_TYPES: readonly MediaType[] = [
+  "mp4",
+  "mov",
+  "m4v",
+  "webm",
+  "m3u8",
+];
+
+function toMediaType(
+  extension: KnownVideoExtension | undefined,
+): MediaType | undefined {
+  if (!extension) return undefined;
+  return (DOWNLOADABLE_MEDIA_TYPES as readonly string[]).includes(extension)
+    ? (extension as MediaType)
+    : undefined;
 }
 
 function getUrlMediaType(url: string): MediaType | undefined {
-  const extension = getExtension(url);
+  return toMediaType(getVideoExtensionFromUrl(url));
+}
 
-  if (
-    ["mp4", "mov", "m4v", "webm", "m3u8"].includes(extension)
-  ) {
-    return extension as MediaType;
-  }
-
-  return undefined;
+/** タイトル（ファイル名）末尾の拡張子から形式を推定する（Linkex の直リンク用） */
+function getTitleMediaType(title: string | undefined): MediaType | undefined {
+  return toMediaType(getVideoExtensionFromName(title));
 }
 
 function getMimeMediaType(contentType: string | null): MediaType | undefined {
@@ -207,16 +219,9 @@ function getMimeMediaType(contentType: string | null): MediaType | undefined {
   return MIME_TYPES[mime];
 }
 
-function sanitizeFilename(name: string): string {
-  return name
-    .replace(/[\\/:*?"<>|]/g, "_")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 100) || "video";
-}
-
 function createFilename(item: ScrapedItem, extension: string): string {
-  return `${sanitizeFilename(item.title || "video")}_${Date.now()}.${extension}`;
+  // タイトル末尾に動画拡張子が付いていても、保存名で二重にならないよう落としてから付ける
+  return buildDownloadFilename(item.title, extension);
 }
 
 function getHeaders(headers?: Record<string, string>): string {
@@ -230,6 +235,7 @@ function getHeaders(headers?: Record<string, string>): string {
 async function detectMediaType(
   url: string,
   headers?: Record<string, string>,
+  titleType?: MediaType,
 ): Promise<MediaType> {
   const urlType = getUrlMediaType(url);
 
@@ -272,9 +278,9 @@ async function detectMediaType(
     if (
       response.headers.get("content-type")
         ?.includes("application/octet-stream")
-      && urlType
     ) {
-      return urlType;
+      if (urlType) return urlType;
+      if (titleType) return titleType;
     }
   } catch (error) {
     console.warn("[Download] GET probe failed:", error);
@@ -282,6 +288,12 @@ async function detectMediaType(
 
   if (urlType) {
     return urlType;
+  }
+
+  // Linkex の直リンクはパスに拡張子が無いので、タイトルの拡張子（.mov など）を
+  // Content-Type から判定できなかったときの最後の手がかりにする。
+  if (titleType) {
+    return titleType;
   }
 
   throw new Error(
@@ -411,14 +423,6 @@ export function downloadMedia(
     const cacheDirUri = Paths.cache.uri;
 
     try {
-      if (!item.mediaUrl) {
-        throw new Error("Media URL is missing");
-      }
-
-      const url = item.mediaUrl;
-      const downloadUrl = selectedQuality?.url ?? url;
-      const headers = item.mediaHeaders;
-
       if (cancelled) {
         throw new DownloadCancelledError();
       }
@@ -428,8 +432,36 @@ export function downloadMedia(
         progress: 0,
       });
 
+      // Linkex などの遅延解決アイテムは、ダウンロード開始直前に /file/get で
+      // auth_key 付きの直リンクを取得する（直リンクはキューの項目に保存しない）。
+      let resolvedMedia: ResolvedMedia | null;
+      try {
+        resolvedMedia = await resolveItemMedia(item);
+      } catch (error) {
+        if (cancelled) {
+          throw new DownloadCancelledError();
+        }
+        throw error;
+      }
+
+      if (cancelled) {
+        throw new DownloadCancelledError();
+      }
+
+      if (!resolvedMedia) {
+        throw new Error("動画URLを取得できませんでした。");
+      }
+
+      const url = resolvedMedia.url;
+      const downloadUrl = selectedQuality?.url ?? url;
+      const headers = resolvedMedia.headers;
+
       // Detect actual media format.
-      const mediaType = await detectMediaType(url, headers);
+      const mediaType = await detectMediaType(
+        url,
+        headers,
+        getTitleMediaType(item.title),
+      );
 
       if (cancelled) {
         throw new DownloadCancelledError();
@@ -579,7 +611,11 @@ export function downloadMedia(
         const asset = await saveToLibrary(outputFile.uri);
         saved = { destination: "photos", asset };
       } else {
-        const entry = await saveToAppLibrary(outputFile, item, {
+        // 遅延解決アイテムの直リンク（auth_key 付き）は sourceUrl として保存しない
+        const libraryItem = item.mediaSource
+          ? { ...item, mediaUrl: undefined }
+          : item;
+        const entry = await saveToAppLibrary(outputFile, libraryItem, {
           mimeType: outputFile.type,
           qualityLabel: selectedQuality?.label,
         });

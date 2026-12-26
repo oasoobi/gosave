@@ -3,11 +3,26 @@ export interface ScrapedItem {
   title: string;
   pageUrl: string;       // play.php などのページURL
   mediaUrl?: string;     // 実際のメディアURL
+  /**
+   * mediaUrl を持たない項目を、再生・ダウンロード直前に遅延解決するための参照情報。
+   * auth_key 付きの直リンクURLを永続化しないため、抽出時は mediaUrl ではなくこちらを入れる。
+   */
+  mediaSource?: MediaSource;
   description?: string;
   image?: string;
   publishedAt?: string;
   mediaHeaders?: Record<string, string>; // 再生・ダウンロード時に必要なヘッダ
 }
+
+/** Linkex の共有トークンとファイルID（直リンクは /file/get で都度解決する） */
+export interface LinkexMediaSource {
+  provider: "linkex";
+  shareToken: string;
+  fileId: string;
+}
+
+/** 遅延解決が必要なメディアの参照情報（将来のプロバイダ追加は union に足す） */
+export type MediaSource = LinkexMediaSource;
 
 export interface ScrapeDocument {
   url: string;
@@ -37,7 +52,12 @@ export type DownloadResolver = (
 export interface ScraperAdapter {
   hostname: string;
   name: string;
-  mode: "auto" | "fetch" | "webview";
+  /**
+   * - "fetch" / "auto": ページHTMLを取得して extract に渡す
+   * - "webview": WebView で通信をキャプチャして extract に渡す
+   * - "direct": ページHTMLを取得せず、URL だけを extract に渡す（APIを直接叩くタイプ）
+   */
+  mode: "auto" | "fetch" | "webview" | "direct";
   webview?: WebViewRequirements;
   /** このアダプタのfetch時だけ追加するヘッダ（Engine全体のheadersより優先） */
   headers?: Record<string, string>;

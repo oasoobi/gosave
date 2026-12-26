@@ -1,4 +1,5 @@
-import type { ScrapedItem } from "../engine/types";
+import type { MediaSource, ScrapedItem } from "../engine/types";
+import { getMediaIdentity, isUsableMediaSource } from "./media-source-rules";
 
 /**
  * 一覧の表示方法（リスト / タイル）。
@@ -148,6 +149,20 @@ export type HomeSharePlan = {
 };
 
 /**
+ * 項目1件の共有元の種類を判定する。
+ * mediaUrl が空でも mediaSource（Linkex の参照情報）を持つ項目は、
+ * 直前に直リンクを解決して共有する通常のリモート動画として扱う。
+ */
+export function classifyItemShareSource(
+  item: Pick<ScrapedItem, "mediaUrl" | "mediaSource">,
+): ShareSourceKind {
+  if (isUsableMediaSource(item.mediaSource)) {
+    return isHlsMediaUrl(item.mediaUrl) ? "hls" : "remote";
+  }
+  return classifyShareSource(item.mediaUrl);
+}
+
+/**
  * ホームの結果一覧から、複数選択で共有する項目を抽出する。
  * 一覧の並び順を保ち、URL なし・HLS はスキップ件数として数える。
  */
@@ -162,7 +177,7 @@ export function planHomeShare(
   for (const item of items) {
     if (!selected.has(item.id)) continue;
 
-    const kind = classifyShareSource(item.mediaUrl);
+    const kind = classifyItemShareSource(item);
     if (kind === "none") {
       skippedNoUrl += 1;
       continue;
@@ -178,12 +193,13 @@ export function planHomeShare(
 }
 
 export type ActiveDownloadLike = {
-  item: { mediaUrl?: string };
+  item: { mediaUrl?: string; mediaSource?: MediaSource };
   status: string;
 };
 
 /**
- * キューで待機中・ダウンロード中の動画 URL を集める。
+ * キューで待機中・ダウンロード中の動画を集める。
+ * mediaUrl があれば URL、Linkex など遅延解決の項目は参照情報のキーを使う。
  * 一括ダウンロードで二重に積まないための判定に使う。
  */
 export function getActiveDownloadUrls(
@@ -193,8 +209,8 @@ export function getActiveDownloadUrls(
 
   for (const q of queue) {
     if (q.status !== "queued" && q.status !== "downloading") continue;
-    const url = q.item.mediaUrl?.trim();
-    if (url) urls.add(url);
+    const identity = getMediaIdentity(q.item);
+    if (identity) urls.add(identity);
   }
 
   return urls;
@@ -223,12 +239,12 @@ export function planHomeDownload(
   for (const item of items) {
     if (!selected.has(item.id)) continue;
 
-    const url = item.mediaUrl?.trim();
-    if (!url) {
+    const identity = getMediaIdentity(item);
+    if (!identity) {
       skippedNoUrl += 1;
       continue;
     }
-    if (activeUrls.has(url)) {
+    if (activeUrls.has(identity)) {
       skippedAlreadyQueued += 1;
       continue;
     }

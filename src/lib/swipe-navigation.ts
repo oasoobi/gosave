@@ -1,11 +1,21 @@
-import type { ScrapedItem } from "../engine/types";
+import type { MediaSource, ScrapedItem } from "../engine/types";
+import { hasResolvableMedia } from "./media-source-rules";
 
-export type PlayableScrapedItem = ScrapedItem & { mediaUrl: string };
+/**
+ * 再生できる項目。
+ * - 通常の動画: mediaUrl がある
+ * - Linkex など遅延解決の動画: mediaUrl は空で mediaSource がある
+ */
+export type PlayableScrapedItem = ScrapedItem &
+  (
+    | { mediaUrl: string; mediaSource?: MediaSource }
+    | { mediaUrl?: string; mediaSource: MediaSource }
+  );
 
 export function hasPlayableMedia(
   item: ScrapedItem,
 ): item is PlayableScrapedItem {
-  return typeof item.mediaUrl === "string" && item.mediaUrl.trim().length > 0;
+  return hasResolvableMedia(item);
 }
 
 /** 再生できる mediaUrl があるアイテムだけを残す（写真のみのアイテムを除外） */

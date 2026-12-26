@@ -33,6 +33,10 @@ import { ItemThumbnail } from "@/components/home/item-thumbnail";
 import { ThemedText } from "@/components/themed-text";
 import type { ScrapedItem } from "@/engine/types";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  getMediaIdentity,
+  hasResolvableMedia,
+} from "@/lib/media-source-rules";
 import type { ViewMode } from "@/lib/multi-select";
 
 type Size = { width: number; height: number };
@@ -73,7 +77,7 @@ const SCROLL_MODIFIERS = [
 
 // ---- キー付与:index に依存せず、重複だけ連番で区別 ----
 const baseKey = (item: ScrapedItem) =>
-  `${item.id}-${item.mediaUrl ?? item.image ?? ""}`;
+  `${item.id}-${getMediaIdentity(item) ?? item.image ?? ""}`;
 
 function assignKeys(items: ScrapedItem[]): Entry[] {
   const seen = new Map<string, number>();
@@ -133,7 +137,7 @@ const ListRow = memo(
         <VStack alignment="leading" spacing={2} modifiers={LIST_TEXT_COLUMN}>
           <SwiftText modifiers={titleModifiers}>{item.title}</SwiftText>
           <SwiftText modifiers={subModifiers}>
-            {item.mediaUrl ? "動画URLあり" : "動画URLなし"}
+            {hasResolvableMedia(item) ? "動画URLあり" : "動画URLなし"}
           </SwiftText>
         </VStack>
       </HStack>
