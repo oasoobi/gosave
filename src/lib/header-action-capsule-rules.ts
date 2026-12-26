@@ -9,7 +9,7 @@
 
 /** カプセル内の各ボタン（⋯ / ↓ / ⚙）のセル寸法。embedded ボタン側と共通。 */
 export const HEADER_ACTION_CELL_WIDTH = 40;
-export const HEADER_ACTION_CELL_HEIGHT = 48;
+export const HEADER_ACTION_CELL_HEIGHT = 40;
 
 /** カプセル左右の内側パディング。 */
 export const HEADER_CAPSULE_PADDING = 6;
