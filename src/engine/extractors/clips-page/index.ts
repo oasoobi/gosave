@@ -6,14 +6,15 @@ import type { ScrapeDocument, ScrapedItem } from "@/engine/types";
  *   const clips=[["?asset=xxx",[n,n,n],"?asset=yyy"], ...];
  * を読み取る。
  * - [0]: 動画の ?asset=... （ページURLに付けるだけで動画URLになる）
- * - [1]: 数値3つ（用途不明のため未使用）
+ * - [1]: 用途不明のメタ情報（未使用）。以前は数値3つだったが、
+ *   video.twlmg.jp は文字列配列を返すようになったため型を問わず許容する
  * - [2]: 全件共通の ?asset=...（サムネ/ポスター想定）
  * 動画タイトルはサイト側がJSでランダム生成しているため取得できない。
  */
 const ClipsSchema = z.array(
   z.tuple([
     z.string(),
-    z.array(z.number()),
+    z.unknown(),
     z.string().optional(),
   ])
 );
