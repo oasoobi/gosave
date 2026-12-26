@@ -1,0 +1,49 @@
+name: 新しいアダプタ追加
+description: 対応サイト（Land Page / Maker Page / Clips Page など）の追加依頼
+title: "[Adapter] "
+labels: ["new adapter"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: サイト URL（ホスト名）
+      placeholder: https://example.com/
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: アダプタ種別
+      options:
+        - Land Page（getInfo API）
+        - Maker Page（MAKER_PAGE）
+        - Earth Page（CFG）
+        - Clips Page（モバイル clips / iOS Safari UA）
+        - FM Page（/go/ リンク一覧）
+        - 新規・その他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: api_base
+    attributes:
+      label: API Base（Land Page のとき）
+      options:
+        - 該当なし
+        - https://rwzugqnp.fun800.click
+        - https://mpnxcr.gofile.mov
+        - その他（備考に記入）
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 備考・特殊条件・サンプル URL
+      placeholder: その他 API Base、必要な User-Agent、認証の有無など
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 確認
+      options:
+        - label: src/engine/adapters/ に同じホストが未登録であることを確認した
