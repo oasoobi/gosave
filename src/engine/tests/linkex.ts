@@ -18,6 +18,20 @@ import {
 } from "../extractors/linkex";
 import { createLinkexAdapter, linkexAdapter } from "../adapters/linkex";
 import { allAdapters } from "../adapters";
+import {
+  buildFolderBoard,
+  buildListRows,
+  toggleFolderKey,
+} from "../../lib/folder-groups";
+import {
+  buildDownloadFilename,
+  getVideoExtensionFromName,
+} from "../media-filename";
+import {
+  getShareVideoExtension,
+  getShareVideoFilename,
+} from "../../lib/share-filename";
+import { buildShareTempFilenames } from "../../lib/multi-share-rules";
 
 // Linkex の署名必須 API（/file/get）をテストするためのダミーキー（実キーは使わない）
 process.env.EXPO_PUBLIC_LINKEX_SIGN_KEY = "test-dummy-sign-key";
@@ -398,9 +412,14 @@ async function expectLinkexError(
 
   eq("extract: item count", items.length, 4);
   eq(
-    "extract: titles keep folder path",
+    "extract: titles are clean filenames (no flattened folder prefix)",
     items.map((item) => item.title),
-    ["076452879183.mov", "second.mp4", "Test / clip.mov", "Test / Sub / deep.mp4"],
+    ["076452879183.mov", "second.mp4", "clip.mov", "deep.mp4"],
+  );
+  eq(
+    "extract: folderPath is undefined at root and nested arrays inside folders",
+    items.map((item) => item.folderPath),
+    [undefined, undefined, ["Test"], ["Test", "Sub"]],
   );
   eq(
     "extract: pageUrl is the share page",
@@ -466,6 +485,225 @@ async function expectLinkexError(
     "extract: folder fB requested exactly once (cycle guard)",
     recorded.filter((request) => request.searchParams.get("parent_id") === "fB").length,
     1,
+  );
+}
+
+// ---- extractor: folderPath for collapsible folder UI, folder-groups and filename compatibility ----
+{
+  const client = createLinkexClient({
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      const parent = url.searchParams.get("parent_id") ?? "root";
+
+      if (parent === "root") {
+        return jsonResponse(
+          paged([
+            video("r1", "root.mov"),
+            folder("fA", "FolderA"),
+            video("r2", "root2.mp4"),
+            folder("fB", "FolderB"),
+          ]),
+        );
+      }
+      if (parent === "fA") {
+        return jsonResponse(
+          paged([
+            folder("fSub", "Sub"),
+            video("a1", "a.mov"),
+            video("a2", "same.mp4"),
+          ]),
+        );
+      }
+      if (parent === "fSub") {
+        return jsonResponse(
+          paged([video("s1", "same.mp4"), video("s2", "nested.mov")]),
+        );
+      }
+      if (parent === "fB") {
+        return jsonResponse(paged([video("b1", "b.mov")]));
+      }
+      return jsonResponse(paged([]));
+    },
+  });
+
+  const items = await extractLinkexShare(
+    new URL("https://www.linkex.io/f/share-token-folders"),
+    client,
+  );
+
+  eq(
+    "folders: clean filename titles per level",
+    items.map((item) => [item.id, item.title]),
+    [
+      ["r1", "root.mov"],
+      ["r2", "root2.mp4"],
+      ["a1", "a.mov"],
+      ["a2", "same.mp4"],
+      ["b1", "b.mov"],
+      ["s1", "same.mp4"],
+      ["s2", "nested.mov"],
+    ],
+  );
+  eq(
+    "folders: folderPath per level with root undefined",
+    items.map((item) => item.folderPath),
+    [
+      undefined,
+      undefined,
+      ["FolderA"],
+      ["FolderA"],
+      ["FolderB"],
+      ["FolderA", "Sub"],
+      ["FolderA", "Sub"],
+    ],
+  );
+  ok(
+    "folders: same-folder items get independent folderPath arrays (defensive copy)",
+    items[2].folderPath !== items[3].folderPath,
+  );
+  {
+    const before = [...(items[3].folderPath ?? [])];
+    items[2].folderPath?.push("MUTATED");
+    eq(
+      "folders: mutating one item's folderPath does not affect another",
+      items[3].folderPath,
+      before,
+    );
+    items[2].folderPath = ["FolderA"];
+  }
+
+  // ResultsList の折りたたみ表示（buildFolderBoard / buildListRows）とそのまま組み合わせられる
+  const entries = items.map((item) => ({ key: `k-${item.id}`, item }));
+  const board = buildFolderBoard(entries);
+
+  eq("folders UI: hasFolders is true", board.hasFolders, true);
+  eq(
+    "folders UI: root files are ungrouped at the top",
+    board.rootEntries.map((entry) => entry.item.id),
+    ["r1", "r2"],
+  );
+  eq(
+    "folders UI: top-level folders in first appearance order",
+    board.folders.map((node) => node.name),
+    ["FolderA", "FolderB"],
+  );
+  eq(
+    "folders UI: FolderA direct entries",
+    board.folders[0].entries.map((entry) => entry.item.id),
+    ["a1", "a2"],
+  );
+  eq(
+    "folders UI: FolderA child folders",
+    board.folders[0].children.map((node) => node.name),
+    ["Sub"],
+  );
+  eq(
+    "folders UI: Sub entries",
+    board.folders[0].children[0].entries.map((entry) => entry.item.id),
+    ["s1", "s2"],
+  );
+  eq(
+    "folders UI: FolderA count includes nested items",
+    board.folders[0].count,
+    4,
+  );
+  eq("folders UI: Sub count", board.folders[0].children[0].count, 2);
+  eq("folders UI: FolderB count", board.folders[1].count, 1);
+  eq(
+    "folders UI: folder depth",
+    [board.folders[0].depth, board.folders[0].children[0].depth],
+    [0, 1],
+  );
+
+  // 初期状態 = 空の collapsed セット = すべて開いている
+  const expanded = new Set<string>();
+  const expandedRows = buildListRows(board, expanded);
+  const rowSummary = (rows: typeof expandedRows) =>
+    rows.map((row) =>
+      row.kind === "item" ? row.entry.item.id : `[${row.node.name}]`,
+    );
+  eq(
+    "folders UI: default expanded rows put root first then folder sections",
+    rowSummary(expandedRows),
+    [
+      "r1",
+      "r2",
+      "[FolderA]",
+      "a1",
+      "a2",
+      "[Sub]",
+      "s1",
+      "s2",
+      "[FolderB]",
+      "b1",
+    ],
+  );
+  eq(
+    "folders UI: folder headers are expanded by default",
+    expandedRows
+      .filter((row) => row.kind === "folder")
+      .every((row) => row.kind === "folder" && row.collapsed === false),
+    true,
+  );
+
+  const collapsedA = toggleFolderKey(expanded, board.folders[0].key);
+  eq(
+    "folders UI: collapsing FolderA hides nested Sub items too",
+    rowSummary(buildListRows(board, collapsedA)),
+    ["r1", "r2", "[FolderA]", "[FolderB]", "b1"],
+  );
+
+  // 拡張子（.mov / .mp4）はクリーンなファイル名タイトルからそのまま保たれる
+  eq(
+    "folders: .mov extension kept from clean FolderA title",
+    getVideoExtensionFromName(items[2].title),
+    "mov",
+  );
+  eq(
+    "folders: .mp4 extension kept from clean nested title",
+    getVideoExtensionFromName(items[5].title),
+    "mp4",
+  );
+  eq(
+    "folders: download filename keeps single .mov extension",
+    buildDownloadFilename(items[6].title, "mov", 1700000000000),
+    "nested_1700000000000.mov",
+  );
+  eq(
+    "folders: download filename keeps single .mp4 extension",
+    buildDownloadFilename(items[5].title, "mp4", 1700000000000),
+    "same_1700000000000.mp4",
+  );
+  eq(
+    "folders: download filename fallback keeps extension for empty video name",
+    buildDownloadFilename(undefined, "mov", 1700000000000),
+    "video_1700000000000.mov",
+  );
+
+  const linkexDirectUrlWithQuery =
+    "https://file.getvideo.tools/pool/pub/x/10452969?uid=1&ip=1.2.3.4&auth_key=1798249178-53c9";
+  eq(
+    "folders: share filename keeps .mov extension from clean title",
+    getShareVideoFilename(linkexDirectUrlWithQuery, items[6].title),
+    "nested.mov",
+  );
+  eq(
+    "folders: share filename keeps .mp4 extension from clean title",
+    getShareVideoFilename(linkexDirectUrlWithQuery, items[5].title),
+    "same.mp4",
+  );
+  eq(
+    "folders: share extension falls back to clean title when url has no extension",
+    getShareVideoExtension(linkexDirectUrlWithQuery, items[2].title),
+    "mov",
+  );
+  eq(
+    "folders: same-name files in different folders get distinct multi-share temp names",
+    buildShareTempFilenames([
+      getShareVideoFilename(linkexDirectUrlWithQuery, items[3].title),
+      getShareVideoFilename(linkexDirectUrlWithQuery, items[5].title),
+    ]),
+    ["01-same.mp4", "02-same.mp4"],
   );
 }
 
