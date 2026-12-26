@@ -43,6 +43,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, PlatformColor } from 'react-native';
 
+import { LinkexLoginModal } from '@/components/linkex-login-modal';
 import {
   HEADER_ACTION_CELL_HEIGHT,
   HEADER_ACTION_CELL_WIDTH,
@@ -52,6 +53,17 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { clearAllCaches, getCacheStats, type CacheStats } from '@/lib/cache';
 import { formatCacheStats } from '@/lib/cache-rules';
 import Constants from 'expo-constants';
+import {
+  clearLinkexAuth,
+  ensureLinkexAuthLoaded,
+  getCachedLinkexAuth,
+  type LinkexAuth,
+} from '@/lib/linkex-auth';
+import {
+  decodeJwtExpMs,
+  formatLinkexExpiry,
+  getLinkexAuthStatus,
+} from '@/lib/linkex-auth-rules';
 
 const { version, extra } = Constants.expoConfig ?? {};
 
@@ -94,6 +106,11 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
   const [clearingCache, setClearingCache] = useState(false);
   const statsRequestRef = useRef(0);
   const clearingRef = useRef(false);
+  const [linkexAuth, setLinkexAuth] = useState<LinkexAuth | null>(null);
+  const [linkexAuthLoaded, setLinkexAuthLoaded] = useState(false);
+  const [loginModalVisible, setLoginModalVisible] = useState(false);
+  const [pendingLoginOpen, setPendingLoginOpen] = useState(false);
+  const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasActiveDownloads = queue.some(
     item => item.status === 'downloading' || item.status === 'queued',
   );
@@ -123,11 +140,83 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
     }
   }, []);
 
+  const refreshLinkexAuth = useCallback(async () => {
+    try {
+      await ensureLinkexAuthLoaded();
+    } finally {
+      setLinkexAuth(getCachedLinkexAuth());
+      setLinkexAuthLoaded(true);
+    }
+  }, []);
+
   useEffect(() => {
     if (isPresented) {
       void refreshCacheStats();
+      void refreshLinkexAuth();
     }
-  }, [isPresented, refreshCacheStats]);
+  }, [isPresented, refreshCacheStats, refreshLinkexAuth]);
+
+  // SwiftUI の BottomSheet の上に RN Modal を重ねると背面に隠れる・タップできないことがあるため、
+  // ログインを開くときは先に BottomSheet を閉じてから、少し待ってログイン Modal を出す。
+  const openLinkexLogin = useCallback(() => {
+    setPendingLoginOpen(true);
+    setIsPresented(false);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingLoginOpen || isPresented) return;
+    const timer = setTimeout(() => {
+      setPendingLoginOpen(false);
+      setLoginModalVisible(true);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [pendingLoginOpen, isPresented]);
+
+  useEffect(
+    () => () => {
+      if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
+    },
+    [],
+  );
+
+  const handleLinkexLoggedIn = useCallback((auth: LinkexAuth) => {
+    setLinkexAuth(auth);
+    setLinkexAuthLoaded(true);
+    Alert.alert('Linkex にログインしました', 'ログイン情報を保存しました。');
+  }, []);
+
+  const closeLinkexLogin = useCallback(() => {
+    setLoginModalVisible(false);
+    void refreshLinkexAuth();
+
+    // ログイン Modal が閉じたあとに設定シートを開き直して状態を見せる
+    if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
+    reopenTimerRef.current = setTimeout(() => {
+      reopenTimerRef.current = null;
+      setDetent('medium');
+      setIsPresented(true);
+    }, 400);
+  }, [refreshLinkexAuth]);
+
+  const handleLinkexLogout = useCallback(() => {
+    Alert.alert(
+      'Linkex からログアウトしますか？',
+      '端末に保存した Linkex のログイン情報を削除します。動画の再生・ダウンロードには再ログインが必要になります。',
+      [
+        { text: 'キャンセル', style: 'cancel' },
+        {
+          text: 'ログアウト',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              await clearLinkexAuth();
+              setLinkexAuth(getCachedLinkexAuth());
+            })();
+          },
+        },
+      ],
+    );
+  }, []);
 
   const runClearCache = useCallback(async () => {
     if (clearingRef.current) return;
@@ -209,21 +298,31 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
     cacheStats === null ||
     (cacheStats.bytes === 0 && cacheStats.entries === 0);
 
+  const linkexStatus = getLinkexAuthStatus(linkexAuth);
+  const linkexExpiryLabel = formatLinkexExpiry(
+    linkexAuth ? decodeJwtExpMs(linkexAuth.token) : null,
+  );
+  const linkexStatusLabel =
+    linkexStatus === 'expired'
+      ? 'ログイン済み（期限切れ）'
+      : 'ログイン済み';
+
   const open = () => {
     setDetent('medium');
     setIsPresented(true);
   };
 
   return (
-    <Host
-      style={
-        embedded
-          ? { width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }
-          : { width: 44, height: 44 }
-      }
-      alignment={embedded ? 'center' : undefined}
-      key="settings-sheet"
-    >
+    <>
+      <Host
+        style={
+          embedded
+            ? { width: HEADER_ACTION_CELL_WIDTH, height: HEADER_ACTION_CELL_HEIGHT }
+            : { width: 44, height: 44 }
+        }
+        alignment={embedded ? 'center' : undefined}
+        key="settings-sheet"
+      >
       <VStack spacing={embedded ? 0 : undefined}>
         <Button
           label="設定"
@@ -351,6 +450,59 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
                     modifiers={[disabled(isClearDisabled)]}
                   />
                 </Section>
+                <Section
+                  title="Linkex"
+                  footer={
+                    <Text>
+                      Linkexの共有ページの動画を再生・ダウンロードするには、Linkexへのログインが必要です。ログイン情報はこの端末内に保存され、ログアウトすると削除されます。
+                    </Text>
+                  }
+                >
+                  {!linkexAuthLoaded ? (
+                    <Text modifiers={[foregroundStyle(PlatformColor('secondaryLabel'))]}>
+                      読み込み中…
+                    </Text>
+                  ) : linkexAuth ? (
+                    <LabeledContent label="状態">
+                      <Text
+                        modifiers={[
+                          foregroundStyle(
+                            PlatformColor(
+                              linkexStatus === 'expired' ? 'systemOrange' : 'secondaryLabel',
+                            ),
+                          ),
+                        ]}
+                      >
+                        {linkexStatusLabel}
+                      </Text>
+                    </LabeledContent>
+                  ) : (
+                    <LabeledContent label="状態">
+                      <Text modifiers={[foregroundStyle(PlatformColor('secondaryLabel'))]}>
+                        未ログイン（動画の再生・ダウンロードに必要）
+                      </Text>
+                    </LabeledContent>
+                  )}
+                  {linkexAuthLoaded && linkexAuth && linkexExpiryLabel ? (
+                    <LabeledContent label="有効期限">
+                      <Text modifiers={[foregroundStyle(PlatformColor('secondaryLabel'))]}>
+                        {linkexExpiryLabel}
+                      </Text>
+                    </LabeledContent>
+                  ) : null}
+                  <Button
+                    label={linkexAuth ? '再ログイン' : 'Linkex にログイン'}
+                    onPress={openLinkexLogin}
+                    modifiers={[disabled(!linkexAuthLoaded)]}
+                  />
+                  {linkexAuthLoaded && linkexAuth ? (
+                    <Button
+                      label="ログアウト"
+                      role="destructive"
+                      onPress={handleLinkexLogout}
+                    />
+                  ) : null}
+                </Section>
                 <Section>
                   <NavigationLink value="about-the-app">
                     <Text>このアプリについて</Text>
@@ -390,5 +542,11 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
         </BottomSheet>
       </VStack>
     </Host>
+      <LinkexLoginModal
+        visible={loginModalVisible}
+        onClose={closeLinkexLogin}
+        onLoggedIn={handleLinkexLoggedIn}
+      />
+    </>
   );
 }

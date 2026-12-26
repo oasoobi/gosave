@@ -1,4 +1,8 @@
 import {
+  isLinkexTokenExpired,
+  type LinkexAuthStatus,
+} from "../../../lib/linkex-auth-rules";
+import {
   buildLinkexHeaders,
   LINKEX_BASE_URL,
   type LinkexRequestAuth,
@@ -47,10 +51,15 @@ export interface LinkexClientConfig {
   /** テスト用に差し替えられる fetch（未指定なら呼び出し時のグローバル fetch） */
   fetchImpl?: typeof fetch;
   /**
-   * 将来 Authorization / 署名が必要になったときの値。
-   * 既定では付与しない（2026-12-26 時点は省略でも通過する）。
+   * 保存済みトークンの Authorization（`Bearer <token>`）をここから渡す。
+   * 未ログインなら undefined（保存トークンが無いときはヘッダを付けない）。
    */
   auth?: LinkexRequestAuth | (() => LinkexRequestAuth | undefined);
+  /**
+   * 保存済みの Linkex ログイン状態。未指定なら auth の Authorization から判定する
+   * （Authorization 無し = 未ログイン、JWT の exp 切れ = 期限切れ）。
+   */
+  authStatus?: () => LinkexAuthStatus;
 }
 
 export interface LinkexGetContentParams {
@@ -77,10 +86,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const LINKEX_LOGIN_REQUIRED_MESSAGE =
+  "Linkexのログインが必要です。設定画面の「Linkex にログイン」からログインしてください。";
+
+function isLinkexAuthErrorCode(code: number): boolean {
+  return code === 401 || code === 403;
+}
+
 function toJapaneseApiError(
   code: number,
   serverMessage: string,
 ): LinkexApiError {
+  if (isLinkexAuthErrorCode(code)) {
+    return new LinkexApiError(LINKEX_LOGIN_REQUIRED_MESSAGE, {
+      code,
+      serverMessage,
+    });
+  }
+
   if (code === 400002) {
     return new LinkexApiError(
       "Linkexの動画を取得できませんでした（code 400002）。アプリの更新が必要な可能性があります。",
@@ -113,6 +136,51 @@ export function createLinkexClient(config: LinkexClientConfig = {}) {
     return auth;
   }
 
+  /**
+   * 未ログイン / 期限切れ / 有効 を判定する。
+   * authStatus が渡されていればそれを優先し、無ければ auth の Authorization から判定する。
+   */
+  function resolveAuthStatus(): LinkexAuthStatus {
+    if (config.authStatus) {
+      try {
+        return config.authStatus();
+      } catch {
+        // 状態の取得に失敗したら auth の値から判定する
+      }
+    }
+
+    const auth = resolveAuth();
+    const authorization =
+      typeof auth?.authorization === "string" ? auth.authorization.trim() : "";
+
+    if (!authorization) return "missing";
+    return isLinkexTokenExpired(authorization) ? "expired" : "active";
+  }
+
+  /**
+   * `/file/get` が code: 0 でも url が空のときの利用者向けエラー。
+   * ログイン状態に応じて「未ログイン」「期限切れ」「再ログイン」を出し分ける。
+   */
+  function emptyDirectUrlError(): LinkexApiError {
+    const status = resolveAuthStatus();
+
+    if (status === "missing") {
+      return new LinkexApiError(
+        "Linkexの動画URLを取得できませんでした。設定画面の「Linkex にログイン」からログインしてください。",
+      );
+    }
+
+    if (status === "expired") {
+      return new LinkexApiError(
+        "Linkexのログイン期限が切れている可能性があります。設定画面から再ログインしてください。",
+      );
+    }
+
+    return new LinkexApiError(
+      "Linkexの動画URLを取得できませんでした。設定画面から再ログインするか、時間をおいて再度お試しください。",
+    );
+  }
+
   async function request<T>(
     path: string,
     params: Record<string, string | undefined>,
@@ -139,6 +207,12 @@ export function createLinkexClient(config: LinkexClientConfig = {}) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new LinkexApiError(LINKEX_LOGIN_REQUIRED_MESSAGE, {
+          code: response.status,
+        });
+      }
+
       throw new LinkexApiError(
         `Linkexへの接続に失敗しました（HTTP ${response.status}）。しばらくしてから再度お試しください。`,
       );
@@ -198,7 +272,10 @@ export function createLinkexClient(config: LinkexClientConfig = {}) {
     return data as unknown as LinkexContentData;
   }
 
-  /** ファイル詳細を取得する（code !== 0 は例外） */
+  /**
+   * ファイル詳細を取得する（code !== 0 は例外）。
+   * ログインしていないと code: 0 のまま url が空で返ることがある（resolveDirectUrl で判定）。
+   */
   async function getFile(params: LinkexGetFileParams): Promise<LinkexFile> {
     const response = await request<LinkexFileResponse>(
       "/api/drive/v1/file/get",
@@ -231,9 +308,7 @@ export function createLinkexClient(config: LinkexClientConfig = {}) {
     const url = typeof file.url === "string" ? file.url.trim() : "";
 
     if (!url) {
-      throw new LinkexApiError(
-        "Linkexの動画URLを取得できませんでした。時間をおいてから再度お試しください。",
-      );
+      throw emptyDirectUrlError();
     }
 
     return { url, file };

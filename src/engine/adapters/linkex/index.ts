@@ -8,6 +8,10 @@ import {
   type LinkexExtractOptions,
 } from "@/engine/extractors/linkex";
 import type { ScraperAdapter } from "@/engine/types";
+import {
+  createLinkexAuthConfig,
+  ensureLinkexAuthLoaded,
+} from "@/lib/linkex-auth";
 
 export interface LinkexAdapterOptions extends LinkexExtractOptions {
   /** テスト用に差し替えられる Linkex クライアント */
@@ -27,7 +31,9 @@ export function createLinkexAdapter(
   options: LinkexAdapterOptions = {},
 ): ScraperAdapter {
   const { client: injectedClient, ...extractOptions } = options;
-  const client = injectedClient ?? createLinkexClient();
+  // 一覧取得（/share/get/content）にも保存済みトークンを Authorization: Bearer で送る
+  const client =
+    injectedClient ?? createLinkexClient(createLinkexAuthConfig());
 
   return {
     hostname: "linkex.io",
@@ -40,8 +46,11 @@ export function createLinkexAdapter(
 
     resolveDownloadUrl: (destination: string) => destination,
 
-    extract: async (document) =>
-      extractLinkexShare(new URL(document.url), client, extractOptions),
+    extract: async (document) => {
+      // 起動直後の抽出でも保存済みトークンが乗るように読み込む
+      await ensureLinkexAuthLoaded();
+      return extractLinkexShare(new URL(document.url), client, extractOptions);
+    },
   };
 }
 
