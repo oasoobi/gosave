@@ -45,6 +45,10 @@ import { videoTwimgJpAdapter } from "./video-twimg-jp";
 import { videoTwimgVideoJpAdapter } from "./video-twimg-video-jp";
 import { gofileMenAdapter } from "./gofile-men";
 import { cdnTwimgAlbumAdapter } from "./cdn-twimg-album";
+import { gogofileCfdAdapter } from "./gogofile-cfd";
+import { videoTwimgFilmComAdapter } from "./video-twimg-film-com";
+import { videoMvfileComAdapter } from "./video-mvfile-com";
+import { videoTwlmgJpAdapter } from "./video-twlmg-jp";
 import { linkexAdapter } from "./linkex";
 import { xFxtwitterAdapter } from "./x-fxtwitter";
 
@@ -93,6 +97,10 @@ export const allAdapters: ScraperAdapter[] = [
   videoTwimgVideoJpAdapter,
   gofileMenAdapter,
   cdnTwimgAlbumAdapter,
+  gogofileCfdAdapter,
+  videoTwimgFilmComAdapter,
+  videoMvfileComAdapter,
+  videoTwlmgJpAdapter,
   linkexAdapter,
   xFxtwitterAdapter
 ];
