@@ -1,7 +1,14 @@
 import {
+  createLinkexClient,
+  LinkexSignKeyMissingError,
+  type LinkexTokenRefreshResult,
+} from "../engine/clients/linkex";
+import {
+  LINKEX_REFRESH_FAILED_MESSAGE,
   LINKEX_USER_CACHE_KEY,
   LinkexAuthSchema,
   getLinkexAuthStatus,
+  isLinkexTokenExpired,
   parseLinkexAuthJson,
   parseLinkexUserCache,
   toBearerHeader,
@@ -10,7 +17,10 @@ import {
 } from "./linkex-auth-rules";
 
 export type { LinkexAuth, LinkexAuthStatus } from "./linkex-auth-rules";
-export { LINKEX_USER_CACHE_KEY } from "./linkex-auth-rules";
+export {
+  LINKEX_REFRESH_FAILED_MESSAGE,
+  LINKEX_USER_CACHE_KEY,
+} from "./linkex-auth-rules";
 
 /**
  * Linkex のログイン情報（トークン）の保存先。
@@ -224,4 +234,143 @@ export async function saveLinkexAuthFromUserCache(
   const auth: LinkexAuth = { ...parsed, savedAtMs: nowMs };
   await saveLinkexAuth(auth);
   return auth;
+}
+
+/** リフレッシュ自体に失敗したときのエラー（トークン・署名キーの値は含めない） */
+export class LinkexRefreshError extends Error {
+  constructor(message: string = LINKEX_REFRESH_FAILED_MESSAGE) {
+    super(message);
+    this.name = "LinkexRefreshError";
+  }
+}
+
+export interface LinkexRefreshOptions {
+  /** テスト用に差し替えられるトークン更新関数（既定は Linkex クライアントの refreshToken） */
+  refreshAccessToken?: (refreshToken: string) => Promise<LinkexTokenRefreshResult>;
+  /** テスト用に差し替えられる現在時刻（ms、既定は Date.now） */
+  nowMs?: () => number;
+  /** 署名キーの上書き（未指定なら EXPO_PUBLIC_LINKEX_SIGN_KEY） */
+  signKey?: string;
+}
+
+/** 保存済みの refreshToken でトークンを更新できるか */
+export function canRefreshLinkexAuth(): boolean {
+  const refreshToken = cachedAuth?.refreshToken;
+  return typeof refreshToken === "string" && refreshToken.trim().length > 0;
+}
+
+/**
+ * 並列に呼ばれても 1 本の Promise に合流させる（二重リフレッシュでトークンを失効させない）。
+ * 別の refreshToken でログインし直された場合は合流せず別タスクにする。
+ */
+let inflightRefresh: Promise<LinkexAuth> | null = null;
+let inflightRefreshToken: string | null = null;
+
+function defaultRefreshAccessToken(
+  signKey?: string,
+): (refreshToken: string) => Promise<LinkexTokenRefreshResult> {
+  return (refreshToken) =>
+    createLinkexClient(signKey !== undefined ? { signKey } : {}).refreshToken(
+      refreshToken,
+    );
+}
+
+function runSingleFlightRefresh(
+  options: LinkexRefreshOptions,
+  refreshToken: string,
+): Promise<LinkexAuth> {
+  if (inflightRefresh && inflightRefreshToken === refreshToken) {
+    return inflightRefresh;
+  }
+
+  const refresh =
+    options.refreshAccessToken ?? defaultRefreshAccessToken(options.signKey);
+  const startVersion = mutationVersion;
+
+  const task = (async (): Promise<LinkexAuth> => {
+    let result: LinkexTokenRefreshResult;
+
+    try {
+      result = await refresh(refreshToken);
+    } catch (error) {
+      // 署名キー未設定はそのまま「署名キーが設定されていません」と伝える
+      if (error instanceof LinkexSignKeyMissingError) throw error;
+      // リフレッシュトークン期限切れ・失効・通信失敗など（値は含めない）
+      throw new LinkexRefreshError();
+    }
+
+    // リフレッシュ中にログアウト・再ログインされていたら、そちらの状態を優先する
+    if (mutationVersion !== startVersion) {
+      if (cachedAuth) return cachedAuth;
+      throw new LinkexRefreshError();
+    }
+
+    const current = cachedAuth;
+    const next: LinkexAuth = {
+      ...(current ?? {}),
+      token: result.accessToken,
+      refreshToken:
+        result.refreshToken || current?.refreshToken || refreshToken,
+      refreshTokenUpdatedAt: options.nowMs ? options.nowMs() : Date.now(),
+    };
+
+    await saveLinkexAuth(next);
+    return next;
+  })();
+
+  inflightRefresh = task;
+  inflightRefreshToken = refreshToken;
+  const clear = () => {
+    if (inflightRefresh === task) {
+      inflightRefresh = null;
+      inflightRefreshToken = null;
+    }
+  };
+  task.then(clear, clear);
+  return task;
+}
+
+/**
+ * 保存済みトークンが期限切れ（exp の 60 秒前以降）かつ refreshToken があるとき、
+ * 1 回だけリフレッシュして新しい認証情報を保存する。
+ *
+ * - 未ログイン・期限内・refreshToken 無しなら何もせず現在の認証（または null）を返す
+ * - 並列呼び出しは single-flight で 1 本の Promise に合流する
+ * - リフレッシュ失敗時は LinkexRefreshError（設定画面から再ログインの案内）
+ */
+export async function refreshLinkexAuthIfNeeded(
+  options: LinkexRefreshOptions = {},
+): Promise<LinkexAuth | null> {
+  await ensureLinkexAuthLoaded();
+
+  const auth = cachedAuth;
+  if (!auth) return null;
+  if (inflightRefresh && inflightRefreshToken === auth.refreshToken) {
+    return inflightRefresh;
+  }
+
+  const now = options.nowMs ? options.nowMs() : Date.now();
+  if (!isLinkexTokenExpired(auth.token, now)) return auth;
+  if (!canRefreshLinkexAuth()) return null;
+
+  return runSingleFlightRefresh(options, auth.refreshToken as string);
+}
+
+/**
+ * 期限に関係なく、保存済みの refreshToken でもう一度トークンを更新する。
+ * `/file/get` が空の url を返した／認証エラーになったときの 1 回限りの再試行用。
+ * 並列呼び出しは refreshLinkexAuthIfNeeded と同じ single-flight に合流する。
+ */
+export async function forceRefreshLinkexAuth(
+  options: LinkexRefreshOptions = {},
+): Promise<LinkexAuth | null> {
+  await ensureLinkexAuthLoaded();
+
+  if (!canRefreshLinkexAuth()) return null;
+  const refreshToken = cachedAuth?.refreshToken as string;
+  if (inflightRefresh && inflightRefreshToken === refreshToken) {
+    return inflightRefresh;
+  }
+
+  return runSingleFlightRefresh(options, refreshToken);
 }

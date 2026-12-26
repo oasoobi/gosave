@@ -19,6 +19,9 @@ import {
 import { createLinkexAdapter, linkexAdapter } from "../adapters/linkex";
 import { allAdapters } from "../adapters";
 
+// Linkex の署名必須 API（/file/get）をテストするためのダミーキー（実キーは使わない）
+process.env.EXPO_PUBLIC_LINKEX_SIGN_KEY = "test-dummy-sign-key";
+
 let passed = 0;
 const failures: string[] = [];
 

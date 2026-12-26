@@ -1,14 +1,18 @@
 /**
  * Linkex 非公式API（prod.linkex.io）用の接続設定とヘッダ生成。
  *
- * 将来 Authorization / 署名（X-LinkInflu-Ts / X-LinkInflu-Sign）が必須になっても
- * ここ1か所を差し替えれば全リクエストに反映されるように分離している。
+ * - 共通ヘッダ（X-LinkInflu-App / X-LinkInflu-App-Lang / Origin / Referer）
+ * - Authorization（保存済みトークン）
+ * - 署名（X-LinkInflu-Ts / X-LinkInflu-Sign）。署名必須の API（/file/get と
+ *   /api/auth/v1/token/refresh）にだけ `signed: true` で付ける。
  */
+
+import { buildLinkexSignedHeaders } from "./sign";
 
 export const LINKEX_BASE_URL = "https://prod.linkex.io";
 export const LINKEX_WEB_ORIGIN = "https://www.linkex.io";
 
-/** 将来サーバー側の検証が厳格化されたときに渡す認証・署名の値（現在は未指定で通過する） */
+/** リクエストに渡す認証・署名の値（現在は Authorization が主。ts/sign は手動上書き用） */
 export interface LinkexRequestAuth {
   /** 例: "Bearer <token>" */
   authorization?: string;
@@ -45,5 +49,49 @@ export function buildLinkexHeaders(
     }
   }
 
+  return headers;
+}
+
+export interface LinkexRequestHeadersOptions {
+  method?: string;
+  /** クエリ文字列を含むパス（例: url.pathname + url.search） */
+  path: string;
+  /** POST / PUT / PATCH のシリアライズ済みボディ */
+  body?: string;
+  /** 追加ヘッダー（Accept / Content-Type など） */
+  extra?: Record<string, string>;
+  /** true のとき署名ヘッダー（X-LinkInflu-Ts / X-LinkInflu-Sign）を付ける */
+  signed?: boolean;
+  /** 署名キーの上書き（未指定なら EXPO_PUBLIC_LINKEX_SIGN_KEY） */
+  signKey?: string;
+}
+
+/**
+ * Linkex API のリクエストヘッダを組み立てる。
+ *
+ * - `signed: true` なら、送信する全ヘッダー（X-LinkInflu-App / Lang / Ts）を対象に署名する
+ * - auth に ts と sign が両方明示されていれば、手動指定を優先する（テスト互換）
+ * - 署名キー未設定なら LinkexSignKeyMissingError を投げる（呼び出し元は fetch しない）
+ */
+export function buildLinkexRequestHeaders(
+  options: LinkexRequestHeadersOptions,
+  auth?: LinkexRequestAuth,
+): Record<string, string> {
+  const headers = buildLinkexHeaders(options.extra, auth);
+
+  if (!options.signed) return headers;
+  if (auth?.ts && auth?.sign) return headers;
+
+  const signed = buildLinkexSignedHeaders({
+    method: options.method ?? "GET",
+    path: options.path,
+    headers,
+    body: options.body,
+    ts: auth?.ts,
+    signKey: options.signKey,
+  });
+
+  headers["X-LinkInflu-Ts"] = signed["X-LinkInflu-Ts"];
+  headers["X-LinkInflu-Sign"] = signed["X-LinkInflu-Sign"];
   return headers;
 }

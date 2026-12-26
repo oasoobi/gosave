@@ -51,11 +51,17 @@ export const LINKEX_DESKTOP_USER_AGENT =
  */
 export const LINKEX_EXPIRY_SKEW_MS = 60_000;
 
+/** トークンリフレッシュ自体に失敗したときの利用者向けメッセージ（トークン値は含めない） */
+export const LINKEX_REFRESH_FAILED_MESSAGE =
+  "Linkexのログイン期限が切れました。設定画面から再ログインしてください。";
+
 export interface LinkexAuth {
   /** 独自 JWT（credentials.token） */
   token: string;
   /** リフレッシュトークン（credentials.refreshToken） */
   refreshToken?: string;
+  /** リフレッシュトークンを最後に更新した時刻（ms） */
+  refreshTokenUpdatedAt?: number;
   /** linkex_user_cache_v1 の currentUid */
   uid?: string;
   /** 端末に保存した時刻（ms） */
@@ -79,7 +85,11 @@ function stripBearerPrefix(value: string): string {
 
 function parseCredentials(
   value: unknown,
-): { token: string; refreshToken: string } | null {
+): {
+  token: string;
+  refreshToken: string;
+  refreshTokenUpdatedAt?: number;
+} | null {
   let credentials: unknown = value;
 
   // 実データで credentials 自体が JSON 文字列になっている形にも備える
@@ -102,7 +112,15 @@ function parseCredentials(
       ? credentials.refreshToken.trim()
       : "";
 
-  return { token, refreshToken };
+  const updatedAtRaw = credentials.refreshTokenUpdatedAt;
+  const refreshTokenUpdatedAt =
+    typeof updatedAtRaw === "number" &&
+    Number.isFinite(updatedAtRaw) &&
+    updatedAtRaw >= 0
+      ? updatedAtRaw
+      : undefined;
+
+  return { token, refreshToken, refreshTokenUpdatedAt };
 }
 
 /**
@@ -152,6 +170,9 @@ export function parseLinkexUserCache(
     token: credentials.token,
     ...(credentials.refreshToken
       ? { refreshToken: credentials.refreshToken }
+      : {}),
+    ...(credentials.refreshTokenUpdatedAt !== undefined
+      ? { refreshTokenUpdatedAt: credentials.refreshTokenUpdatedAt }
       : {}),
     uid,
   };
@@ -375,6 +396,7 @@ export function parseLinkexAuthMessage(
 export const LinkexAuthSchema = z.object({
   token: z.string().trim().min(1),
   refreshToken: z.string().trim().min(1).optional(),
+  refreshTokenUpdatedAt: z.number().int().nonnegative().optional(),
   uid: z.string().trim().min(1).optional(),
   savedAtMs: z.number().int().nonnegative().optional(),
 });
