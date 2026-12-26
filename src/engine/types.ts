@@ -12,6 +12,12 @@ export interface ScrapedItem {
   image?: string;
   publishedAt?: string;
   mediaHeaders?: Record<string, string>; // 再生・ダウンロード時に必要なヘッダ
+  /**
+   * 共有フォルダ内のファイルが属するフォルダ名の並び（ルートからの順）。
+   * ルート直下のファイルやフォルダの概念がないサイトでは未指定。
+   * 値がある項目だけをフォルダ分けして表示する。
+   */
+  folderPath?: string[];
 }
 
 /** Linkex の共有トークンとファイルID（直リンクは /file/get で都度解決する） */
@@ -86,4 +92,6 @@ export interface CapturedResponse {
 export interface WebViewRequirements {
   /** このURLの断片を含む通信の応答を取得対象にする */
   waitForResponse: string;
+  /** 応答待ちのタイムアウト（ミリ秒）。未指定なら Engine の fetchOptions.timeout に従う */
+  timeoutMs?: number;
 }

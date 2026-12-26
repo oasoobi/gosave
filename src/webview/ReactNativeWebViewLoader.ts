@@ -14,24 +14,15 @@ interface Pending {
   job: WebViewJob;
   responses: CapturedResponse[];
   cookie: string;
+  timeoutMs: number;
   resolve: (doc: ScrapeDocument) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 type JobListener = (job: WebViewJob | null) => void;
 
-/** 応答bodyの metadata.hasNextPage が true なら、続きのページが来る */
-function hasNextPage(body: string): boolean {
-  try {
-    const json = JSON.parse(body) as {
-      metadata?: { hasNextPage?: unknown };
-    };
-    return json?.metadata?.hasNextPage === true;
-  } catch {
-    return false;
-  }
-}
+const DEFAULT_TIMEOUT_MS = 30000;
 
 export class ReactNativeWebViewLoader implements WebViewLoader {
   private nextId = 1;
@@ -76,32 +67,41 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
         captureUrlIncludes: options.captureUrlIncludes,
       };
 
-      const timer = setTimeout(() => {
-        const pending = this.pending;
-        if (!pending || pending.job.id !== job.id) return;
-
-        // 応答が1件でも取れていたら、それを渡して呼び出し側で判断させる
-        // (ページネーションの途中なら、Extractor側が取りこぼしとしてエラーにする)
-        if (pending.responses.length > 0) {
-          this.finish(job.id, null);
-        } else {
-          this.finish(
-            job.id,
-            new Error(`WebView timeout: ${url.hostname}`),
-          );
-        }
-      }, options.timeout ?? 30000);
-
-      this.pending = {
+      const pending: Pending = {
         job,
         responses: [],
         cookie: "",
+        timeoutMs: options.timeout ?? DEFAULT_TIMEOUT_MS,
         resolve,
         reject,
-        timer,
+        timer: null,
       };
+
+      this.pending = pending;
+      this.armTimeout(pending);
       this.listener?.(job);
     });
+  }
+
+  /**
+   * 応答が届くたびにタイマーを張り直す（無通信のまま止まったときだけタイムアウト）。
+   * 応答が1件でも取れていたら、それを渡して呼び出し側で判断させる
+   * （ページネーションやサブフォルダの途中なら、Extractor側が取りこぼしとしてエラーにする）。
+   */
+  private armTimeout(pending: Pending): void {
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      if (this.pending !== pending) return;
+
+      if (pending.responses.length > 0) {
+        this.finish(pending.job.id, null);
+      } else {
+        this.finish(
+          pending.job.id,
+          new Error(`WebView timeout: ${new URL(pending.job.url).hostname}`),
+        );
+      }
+    }, pending.timeoutMs);
   }
 
   /** WebViewの onMessage から呼ばれる */
@@ -117,22 +117,20 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
       return;
     }
 
-    if (
-      typeof message !== "object" ||
-      message === null ||
-      (message as { type?: unknown }).type !== "response"
-    ) {
+    if (typeof message !== "object" || message === null) return;
+    const type = (message as { type?: unknown }).type;
+
+    // 注入スクリプトがすべての取得を終えた合図
+    if (type === "complete") {
+      this.finish(jobId, null);
       return;
     }
+
+    if (type !== "response") return;
 
     const { url, status, body, cookie } = message as CapturedResponse & {
       cookie?: string;
     };
-
-    // 2xxが既に取れている状態で届いた非2xxは、ページ送りの失敗とみなす
-    const hadOk = pending.responses.some(
-      (r) => r.status >= 200 && r.status < 300,
-    );
 
     pending.responses.push({ url, status, body });
 
@@ -141,18 +139,7 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
       pending.cookie = cookie;
     }
 
-    if (status >= 200 && status < 300) {
-      // 続きのページがある間は待つ。最後のページ(または metadata なし)で完了
-      if (!hasNextPage(body)) {
-        this.finish(jobId, null);
-      }
-      return;
-    }
-
-    if (hadOk) {
-      // 続きの取得に失敗。待ち続けず、取れた分を渡して呼び出し側で判断させる
-      this.finish(jobId, null);
-    }
+    this.armTimeout(pending);
   }
 
   handleError(jobId: number, message: string): void {
@@ -163,7 +150,7 @@ export class ReactNativeWebViewLoader implements WebViewLoader {
     const pending = this.pending;
     if (!pending || pending.job.id !== jobId) return;
 
-    clearTimeout(pending.timer);
+    if (pending.timer) clearTimeout(pending.timer);
     this.pending = null;
     this.listener?.(null);
 

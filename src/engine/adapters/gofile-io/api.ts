@@ -1,12 +1,12 @@
 export interface GoFileItem {
-  canAccess: boolean;
+  canAccess?: boolean;
   id: string;
-  parentFolder: string;
+  parentFolder?: string;
   type: "file" | "folder";
   name: string;
-  createTime: number;
-  modTime: number;
-  code: string;
+  createTime?: number;
+  modTime?: number;
+  code?: string;
   size?: number;
   downloadCount?: number;
   md5?: string;
@@ -15,19 +15,28 @@ export interface GoFileItem {
   serverSelected?: string;
   link?: string;
   thumbnail?: string;
+  /** フォルダのみ。子フォルダの件数や中身（maxdepth 指定時） */
+  childrenCount?: number;
+  children?: Record<string, GoFileItem>;
+  password?: boolean;
+  passwordStatus?: string;
 }
 
 export interface GoFileResponse {
   status: string;
   data: {
-    canAccess: boolean;
+    canAccess?: boolean;
     id: string;
     type: "file" | "folder";
     name: string;
     code: string;
-    children: Record<string, GoFileItem>;
+    public?: boolean;
+    password?: boolean;
+    passwordStatus?: string;
+    expire?: number;
+    children?: Record<string, GoFileItem>;
   };
-  metadata: GoFileMetadata
+  metadata?: GoFileMetadata;
 }
 
 export type GoFileMetadata = {

@@ -7,6 +7,8 @@ export const gofileIoAdapter: ScraperAdapter = {
   mode: "webview",
   webview: {
     waitForResponse: "api.gofile.io/contents/",
+    // サブフォルダを順に辿るため、通常より長めに待つ（無通信で止まった場合のみタイムアウト）
+    timeoutMs: 60000,
   },
 
   matches: (url: URL) =>

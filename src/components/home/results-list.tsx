@@ -1,6 +1,7 @@
 import {
   Host,
   HStack,
+  Image,
   LazyVStack,
   ScrollView,
   Spacer,
@@ -20,7 +21,7 @@ import {
   scrollDismissesKeyboard,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
-import React, { memo, useCallback, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -34,6 +35,15 @@ import { ThemedText } from "@/components/themed-text";
 import type { ScrapedItem } from "@/engine/types";
 import { useTheme } from "@/hooks/use-theme";
 import {
+  buildFolderBoard,
+  buildGridRows,
+  buildListRows,
+  toggleFolderKey,
+  type FolderGridRow,
+  type FolderListRow,
+  type FolderNode,
+} from "@/lib/folder-groups";
+import {
   getMediaIdentity,
   hasResolvableMedia,
 } from "@/lib/media-source-rules";
@@ -41,7 +51,6 @@ import type { ViewMode } from "@/lib/multi-select";
 
 type Size = { width: number; height: number };
 type Entry = { key: string; item: ScrapedItem };
-type GridRow = { key: string; entries: Entry[] };
 type Modifiers = ReturnType<typeof font>[];
 
 const GRID_GAP = 8;
@@ -89,8 +98,54 @@ function assignKeys(items: ScrapedItem[]): Entry[] {
   });
 }
 
-const entryKeyExtractor = (e: Entry) => e.key;
-const gridRowKeyExtractor = (row: GridRow) => row.key;
+const rowKeyExtractor = (row: { key: string }) => row.key;
+
+// ---- フォルダ見出し(タップで開閉) ----
+type FolderHeaderRowProps = {
+  node: FolderNode<Entry>;
+  collapsed: boolean;
+  onToggle: (key: string) => void;
+  titleModifiers: Modifiers;
+  countModifiers: Modifiers;
+  secondaryColor: string;
+};
+
+const FolderHeaderRow = memo(function FolderHeaderRow({
+  node,
+  collapsed,
+  onToggle,
+  titleModifiers,
+  countModifiers,
+  secondaryColor,
+}: FolderHeaderRowProps) {
+  const rowModifiers = useMemo(
+    () => [
+      padding({
+        top: 6,
+        bottom: 6,
+        leading: 8 + Math.min(node.depth, 6) * 16,
+        trailing: 8,
+      }),
+      frame({ maxWidth: Infinity, alignment: "leading" }),
+      contentShape(shapes.rectangle()),
+      onTapGesture(() => onToggle(node.key)),
+    ],
+    [node.key, node.depth, onToggle]
+  );
+  return (
+    <HStack alignment="center" spacing={6} modifiers={rowModifiers}>
+      <Image
+        systemName={collapsed ? "chevron.right" : "chevron.down"}
+        size={11}
+        color={secondaryColor}
+      />
+      <Image systemName="folder.fill" size={16} color={secondaryColor} />
+      <SwiftText modifiers={titleModifiers}>{node.name}</SwiftText>
+      <Spacer />
+      <SwiftText modifiers={countModifiers}>{node.count}</SwiftText>
+    </HStack>
+  );
+});
 
 // ---- 行コンポーネント(memo) ----
 type ListRowProps = {
@@ -303,6 +358,23 @@ export function ResultsList({
 
   const entries = useMemo(() => assignKeys(items), [items]);
 
+  // folderPath を持つ項目があるときだけフォルダ分けする（無ければ従来どおり平坦な並び）
+  const board = useMemo(() => buildFolderBoard(entries), [entries]);
+
+  // 折りたたんだフォルダのキー。空 = すべて開いた状態（初期状態）
+  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(
+    () => new Set<string>()
+  );
+
+  // 新しい取得結果が来たら、すべて開いた状態に戻す
+  useEffect(() => {
+    setCollapsedFolders(new Set<string>());
+  }, [items]);
+
+  const toggleFolder = useCallback((key: string) => {
+    setCollapsedFolders((prev) => toggleFolderKey(prev, key));
+  }, []);
+
   const [contentWidth, setContentWidth] = useState(
     windowWidth * CONTENT_WIDTH_RATIO
   );
@@ -317,14 +389,14 @@ export function ResultsList({
     return { width, height: Math.round((width * 9) / 16) };
   }, [contentWidth]);
 
-  const gridRows = useMemo<GridRow[]>(() => {
-    const rows: GridRow[] = [];
-    for (let i = 0; i < entries.length; i += 2) {
-      const pair = entries.slice(i, i + 2);
-      rows.push({ key: pair.map((e) => e.key).join("|"), entries: pair });
-    }
-    return rows;
-  }, [entries]);
+  const listRows = useMemo(
+    () => buildListRows(board, collapsedFolders),
+    [board, collapsedFolders]
+  );
+  const gridRows = useMemo(
+    () => buildGridRows(board, collapsedFolders),
+    [board, collapsedFolders]
+  );
 
   // 選択モード中のタップは再生ではなく選択トグル
   const itemPress = useCallback(
@@ -351,21 +423,43 @@ export function ResultsList({
     () => [font({ size: 13, weight: "medium" }), foregroundStyle(theme.text), lineLimit(2)],
     [theme.text]
   );
+  const folderTitleModifiers = useMemo(
+    () => [font({ size: 15, weight: "semibold" }), foregroundStyle(theme.text), lineLimit(1)],
+    [theme.text]
+  );
 
   const renderListRow = useCallback(
-    ({ item: e }: { item: Entry }) => (
-      <ListRow
-        item={e.item}
-        selected={selectionMode && selectedIds.has(e.item.id)}
-        selectionMode={selectionMode}
-        highlightColor={theme.backgroundSelected}
-        onPress={itemPress}
-        onDownloadItem={onDownloadItem}
-        titleModifiers={titleModifiers}
-        subModifiers={subModifiers}
-      />
-    ),
+    ({ item: row }: { item: FolderListRow<Entry> }) => {
+      if (row.kind === "folder") {
+        return (
+          <FolderHeaderRow
+            node={row.node}
+            collapsed={row.collapsed}
+            onToggle={toggleFolder}
+            titleModifiers={folderTitleModifiers}
+            countModifiers={subModifiers}
+            secondaryColor={theme.textSecondary}
+          />
+        );
+      }
+
+      const e = row.entry;
+      return (
+        <ListRow
+          item={e.item}
+          selected={selectionMode && selectedIds.has(e.item.id)}
+          selectionMode={selectionMode}
+          highlightColor={theme.backgroundSelected}
+          onPress={itemPress}
+          onDownloadItem={onDownloadItem}
+          titleModifiers={titleModifiers}
+          subModifiers={subModifiers}
+        />
+      );
+    },
     [
+      toggleFolder,
+      folderTitleModifiers,
       itemPress,
       onDownloadItem,
       titleModifiers,
@@ -373,30 +467,50 @@ export function ResultsList({
       selectionMode,
       selectedIds,
       theme.backgroundSelected,
+      theme.textSecondary,
     ]
   );
 
   const renderGridRow = useCallback(
-    ({ item: row }: { item: GridRow }) => (
-      <GridRowView
-        entries={row.entries}
-        tileSize={tileSize}
-        selectionMode={selectionMode}
-        selectedIds={selectedIds}
-        highlightColor={theme.backgroundSelected}
-        onPress={itemPress}
-        onDownloadItem={onDownloadItem}
-        tileTitleModifiers={tileTitleModifiers}
-      />
-    ),
+    ({ item: row }: { item: FolderGridRow<Entry> }) => {
+      if (row.kind === "folder") {
+        return (
+          <FolderHeaderRow
+            node={row.node}
+            collapsed={row.collapsed}
+            onToggle={toggleFolder}
+            titleModifiers={folderTitleModifiers}
+            countModifiers={subModifiers}
+            secondaryColor={theme.textSecondary}
+          />
+        );
+      }
+
+      return (
+        <GridRowView
+          entries={row.entries}
+          tileSize={tileSize}
+          selectionMode={selectionMode}
+          selectedIds={selectedIds}
+          highlightColor={theme.backgroundSelected}
+          onPress={itemPress}
+          onDownloadItem={onDownloadItem}
+          tileTitleModifiers={tileTitleModifiers}
+        />
+      );
+    },
     [
+      toggleFolder,
+      folderTitleModifiers,
       itemPress,
       onDownloadItem,
+      subModifiers,
       tileSize,
       tileTitleModifiers,
       selectionMode,
       selectedIds,
       theme.backgroundSelected,
+      theme.textSecondary,
     ]
   );
 
@@ -438,7 +552,7 @@ export function ResultsList({
                   <LazyVStack.ForEach
                     key="grid"
                     data={gridRows}
-                    keyExtractor={gridRowKeyExtractor}
+                    keyExtractor={rowKeyExtractor}
                     estimatedItemSize={tileSize.height + 52 + GRID_ROW_GAP}
                     overscanCount={OVERSCAN}
                   >
@@ -447,8 +561,8 @@ export function ResultsList({
                 ) : (
                   <LazyVStack.ForEach
                     key="list"
-                    data={entries}
-                    keyExtractor={entryKeyExtractor}
+                    data={listRows}
+                    keyExtractor={rowKeyExtractor}
                     estimatedItemSize={LIST_ROW_ESTIMATED_HEIGHT}
                     overscanCount={OVERSCAN}
                   >
