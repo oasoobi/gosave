@@ -6,8 +6,10 @@
  */
 
 import {
+  LINKEX_DESKTOP_USER_AGENT,
   LINKEX_EXPIRY_SKEW_MS,
   LINKEX_USER_CACHE_KEY,
+  LINKEX_WEB_LOGIN_URL,
   decodeJwtExpMs,
   formatLinkexExpiry,
   getLinkexAuthStatus,
@@ -337,6 +339,19 @@ eq("bearer: whitespace -> empty", toBearerHeader("   "), "");
   eq("origin: prod api rejected", isLinkexWebOrigin("https://prod.linkex.io/api"), false);
   eq("origin: garbage rejected", isLinkexWebOrigin("not a url"), false);
   eq("origin: empty rejected", isLinkexWebOrigin(""), false);
+
+  // ログイン WebView の開始 URL: /login は www.linkex.io のまま（別オリジンではない）
+  ok("login url: allowed origin", isLinkexWebOrigin(LINKEX_WEB_LOGIN_URL));
+  eq("login url: host", new URL(LINKEX_WEB_LOGIN_URL).hostname, "www.linkex.io");
+  eq("login url: path", new URL(LINKEX_WEB_LOGIN_URL).pathname, "/login");
+  // デスクトップ UA は Linkex のモバイル判定（UA の正規表現）に一致しない
+  eq(
+    "desktop UA: not matched by Linkex mobile UA check",
+    /Android|iPhone|iPod|iPad|Windows Phone|BlackBerry|BB10|webOS|IEMobile|Opera Mini|Mobile|Tablet/i.test(
+      LINKEX_DESKTOP_USER_AGENT,
+    ),
+    false,
+  );
 
   const message = JSON.stringify({ type: "linkex-auth", raw: cacheJson() });
   eq("message: valid", parseLinkexAuthMessage(message), {

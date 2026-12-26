@@ -18,6 +18,34 @@ export const LINKEX_USER_CACHE_KEY = "linkex_user_cache_v1";
 export const LINKEX_WEB_HOSTNAMES = ["www.linkex.io", "linkex.io"] as const;
 
 /**
+ * ログイン WebView の開始 URL（Linkex のログインモーダルを直接開くルート）。
+ *
+ * 2026-12-26 に実サイト（https://www.linkex.io/）で確認した挙動:
+ * - トップページの「Web版」ボタンは遷移せず、同じページ上でログインモーダルを開くだけ
+ *   （Google / Apple / メールで続行）。
+ * - `/login` ルートは同じログインモーダルを直接開く（ログイン後は同じオリジンの
+ *   `/drive/all?source=linkex_official` へ遷移）。
+ * - トップページは navigator.userAgent だけでモバイル判定しており（画面幅は見ない）、
+ *   iPhone UA だと「Web版」ボタンもログイン入口も描画されない。
+ *
+ * 同じオリジン（https://www.linkex.io）なので、WebView からのメッセージ検証
+ * （isLinkexWebOrigin）はそのまま www.linkex.io として通る。
+ */
+export const LINKEX_WEB_LOGIN_URL = "https://www.linkex.io/login";
+
+/**
+ * Linkex Web がデスクトップ表示と判定する UA（Windows Chrome）。
+ *
+ * Linkex は UA だけでモバイル表示に切り替えるため、iPhone の WebView UA のままだと
+ * ログインモーダルを閉じたあとに再び開く入口（「Web版」ボタン）が消えてしまう。
+ * - macOS Safari の UA にすると navigator.platform=MacIntel + maxTouchPoints>1 という
+ *   Linkex 側の iPad 判定に引っかかり、モバイル扱いのままになる
+ * - CSS のレイアウトは viewport 幅で決まるので、スマホ幅でもスマホ向けに収まる
+ */
+export const LINKEX_DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/**
  * 期限切れ判定の余裕（ms）。トークンの exp ちょうどで通信中に切れる事故を避けるため、
  * exp の 60 秒前から期限切れとして扱う。
  */
