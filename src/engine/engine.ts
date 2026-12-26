@@ -120,7 +120,7 @@ export class ScraperEngine {
 
       return this.webViewLoader.load(url, {
         captureUrlIncludes: needle,
-        timeout: this.fetchOptions.timeout,
+        timeout: adapter.webview?.timeoutMs ?? this.fetchOptions.timeout,
       });
     }
 
