@@ -3,6 +3,10 @@ import {
   type LinkexClient,
 } from "../engine/clients/linkex";
 import type { MediaSource, ScrapedItem } from "../engine/types";
+import {
+  createLinkexAuthConfig,
+  ensureLinkexAuthLoaded,
+} from "./linkex-auth";
 import { isUsableMediaSource } from "./media-source-rules";
 
 /**
@@ -26,7 +30,7 @@ let defaultLinkexClient: LinkexClient | null = null;
 
 function getDefaultLinkexClient(): LinkexClient {
   if (!defaultLinkexClient) {
-    defaultLinkexClient = createLinkexClient();
+    defaultLinkexClient = createLinkexClient(createLinkexAuthConfig());
   }
   return defaultLinkexClient;
 }
@@ -36,6 +40,9 @@ export async function resolveMediaSource(
   source: MediaSource,
   options: ResolveMediaOptions = {},
 ): Promise<string> {
+  // 起動直後に設定画面を開かなくても動画を再生・DL できるよう、保存済みトークンを読み込んでおく
+  await ensureLinkexAuthLoaded();
+
   if (!isUsableMediaSource(source)) {
     throw new Error("動画の参照情報が正しくありません。");
   }
