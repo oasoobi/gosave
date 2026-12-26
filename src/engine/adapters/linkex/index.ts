@@ -21,7 +21,7 @@ export interface LinkexAdapterOptions extends LinkexExtractOptions {
 const SHARE_HOSTNAMES = new Set(["linkex.io", "www.linkex.io"]);
 
 /**
- * Linkex（linkex.io / www.linkex.io）の /f/<share_token> 共有ページ用アダプタ。
+ * Linkex（linkex.io / www.linkex.io）の /d/・/f/・/s/<share_token> 共有ページ用アダプタ。
  *
  * mode: "direct" によりページ HTML は取りに行かず、URL から share_token を取り出して
  * prod.linkex.io の非公式 API を直接叩く。動画の直リンクは抽出時には解決せず、
