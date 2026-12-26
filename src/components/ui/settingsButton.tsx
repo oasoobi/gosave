@@ -64,6 +64,10 @@ import {
   formatLinkexExpiry,
   getLinkexAuthStatus,
 } from '@/lib/linkex-auth-rules';
+import {
+  isLinkexNativeLoginUsable,
+  openLinkexNativeLoginSheet,
+} from '@/lib/linkex-native-login';
 
 const { version, extra } = Constants.expoConfig ?? {};
 
@@ -157,20 +161,21 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
   }, [isPresented, refreshCacheStats, refreshLinkexAuth]);
 
   // SwiftUI の BottomSheet の上に RN Modal を重ねると背面に隠れる・タップできないことがあるため、
-  // ログインを開くときは先に BottomSheet を閉じてから、少し待ってログイン Modal を出す。
+  // ログインを開くときは先に BottomSheet を閉じてから、少し待ってログイン画面を出す。
   const openLinkexLogin = useCallback(() => {
     setPendingLoginOpen(true);
     setIsPresented(false);
   }, []);
 
-  useEffect(() => {
-    if (!pendingLoginOpen || isPresented) return;
-    const timer = setTimeout(() => {
-      setPendingLoginOpen(false);
-      setLoginModalVisible(true);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [pendingLoginOpen, isPresented]);
+  const reopenSettingsSheet = useCallback(() => {
+    // ログイン画面が閉じたあとに設定シートを開き直して状態を見せる
+    if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
+    reopenTimerRef.current = setTimeout(() => {
+      reopenTimerRef.current = null;
+      setDetent('medium');
+      setIsPresented(true);
+    }, 400);
+  }, []);
 
   useEffect(
     () => () => {
@@ -188,15 +193,39 @@ export function SettingsButton({ variant = 'standalone' }: Props = {}) {
   const closeLinkexLogin = useCallback(() => {
     setLoginModalVisible(false);
     void refreshLinkexAuth();
+    reopenSettingsSheet();
+  }, [refreshLinkexAuth, reopenSettingsSheet]);
 
-    // ログイン Modal が閉じたあとに設定シートを開き直して状態を見せる
-    if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
-    reopenTimerRef.current = setTimeout(() => {
-      reopenTimerRef.current = null;
-      setDetent('medium');
-      setIsPresented(true);
-    }, 400);
-  }, [refreshLinkexAuth]);
+  // iOS ではネイティブの WKWebView シート（window.open の子ポップアップ対応）でログインする。
+  // 使えない環境（Web / Android / Expo Go / モジュール未リンクのバイナリ）は従来の RN Modal にフォールバックする。
+  const runNativeLinkexLogin = useCallback(async () => {
+    try {
+      const outcome = await openLinkexNativeLoginSheet();
+      if (outcome.status === 'logged_in') {
+        handleLinkexLoggedIn(outcome.auth);
+      } else {
+        void refreshLinkexAuth();
+      }
+    } catch {
+      Alert.alert('Linkex にログインできませんでした', 'もう一度お試しください。');
+      void refreshLinkexAuth();
+    } finally {
+      reopenSettingsSheet();
+    }
+  }, [handleLinkexLoggedIn, refreshLinkexAuth, reopenSettingsSheet]);
+
+  useEffect(() => {
+    if (!pendingLoginOpen || isPresented) return;
+    const timer = setTimeout(() => {
+      setPendingLoginOpen(false);
+      if (isLinkexNativeLoginUsable()) {
+        void runNativeLinkexLogin();
+      } else {
+        setLoginModalVisible(true);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [pendingLoginOpen, isPresented, runNativeLinkexLogin]);
 
   const handleLinkexLogout = useCallback(() => {
     Alert.alert(

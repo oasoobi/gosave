@@ -1,0 +1,15 @@
+{
+  "name": "linkex-login",
+  "version": "1.0.0",
+  "description": "Presents the Linkex login page in a native iOS sheet with a WKWebView that supports window.open popups.",
+  "license": "MIT",
+  "author": "oasoobi",
+  "homepage": "https://github.com/oasoobi/gosave",
+  "main": "index.ts",
+  "private": true,
+  "peerDependencies": {
+    "expo": "*",
+    "expo-modules-core": "*",
+    "react-native": "*"
+  }
+}
