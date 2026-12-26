@@ -50,6 +50,7 @@ import { videoTwimgFilmComAdapter } from "./video-twimg-film-com";
 import { videoMvfileComAdapter } from "./video-mvfile-com";
 import { videoTwlmgJpAdapter } from "./video-twlmg-jp";
 import { cdnTwimgjpComAdapter } from "./cdn-twimgjp-com";
+import { ecloudAdapter } from "./ecloud";
 import { linkexAdapter } from "./linkex";
 import { xFxtwitterAdapter } from "./x-fxtwitter";
 
@@ -103,6 +104,7 @@ export const allAdapters: ScraperAdapter[] = [
   videoMvfileComAdapter,
   videoTwlmgJpAdapter,
   cdnTwimgjpComAdapter,
+  ecloudAdapter,
   linkexAdapter,
   xFxtwitterAdapter
 ];

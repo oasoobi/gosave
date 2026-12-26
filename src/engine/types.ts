@@ -27,8 +27,15 @@ export interface LinkexMediaSource {
   fileId: string;
 }
 
+/** Ecloud の共有コード（直リンクは info_by_links で都度解決する） */
+export interface EcloudMediaSource {
+  provider: "ecloud";
+  /** 共有コード / landingPage（externalLinks） */
+  linkId: string;
+}
+
 /** 遅延解決が必要なメディアの参照情報（将来のプロバイダ追加は union に足す） */
-export type MediaSource = LinkexMediaSource;
+export type MediaSource = LinkexMediaSource | EcloudMediaSource;
 
 export interface ScrapeDocument {
   url: string;

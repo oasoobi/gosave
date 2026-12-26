@@ -1,4 +1,8 @@
 import {
+  getDefaultEcloudClient,
+  type EcloudClient,
+} from "../engine/clients/ecloud";
+import {
   createLinkexClient,
   LinkexApiError,
   LinkexEmptyUrlError,
@@ -31,6 +35,8 @@ import { isUsableMediaSource } from "./media-source-rules";
 export interface ResolveMediaOptions {
   /** テスト用に差し替えられる Linkex クライアント */
   linkexClient?: LinkexClient;
+  /** テスト用に差し替えられる Ecloud クライアント */
+  ecloudClient?: EcloudClient;
   /** テスト用に差し替えられる期限切れ時のリフレッシュ処理 */
   refreshLinkexAuth?: () => Promise<LinkexAuth | null>;
   /** テスト用に差し替えられる強制リフレッシュ処理 */
@@ -112,15 +118,20 @@ export async function resolveMediaSource(
   source: MediaSource,
   options: ResolveMediaOptions = {},
 ): Promise<string> {
-  // 起動直後に設定画面を開かなくても動画を再生・DL できるよう、保存済みトークンを読み込んでおく
-  await ensureLinkexAuthLoaded();
-
   if (!isUsableMediaSource(source)) {
     throw new Error("動画の参照情報が正しくありません。");
   }
 
   if (source.provider === "linkex") {
+    // 起動直後に設定画面を開かなくても動画を再生・DL できるよう、保存済みトークンを読み込んでおく
+    await ensureLinkexAuthLoaded();
     return resolveLinkexDirectUrl(source, options);
+  }
+
+  if (source.provider === "ecloud") {
+    // Ecloud はゲストトークンをクライアント内で使い回し、info_by_links で都度直リンクを取る
+    const client = options.ecloudClient ?? getDefaultEcloudClient();
+    return client.resolvePlaybackUrl(source.linkId);
   }
 
   throw new Error("この動画には対応していません。");

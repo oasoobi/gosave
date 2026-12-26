@@ -11,14 +11,30 @@ export function isUsableMediaSource(
 ): source is MediaSource {
   if (!source || typeof source !== "object") return false;
 
-  const candidate = source as Partial<MediaSource>;
-  return (
-    candidate.provider === "linkex" &&
-    typeof candidate.shareToken === "string" &&
-    candidate.shareToken.trim().length > 0 &&
-    typeof candidate.fileId === "string" &&
-    candidate.fileId.trim().length > 0
-  );
+  const candidate = source as {
+    provider?: unknown;
+    shareToken?: unknown;
+    fileId?: unknown;
+    linkId?: unknown;
+  };
+
+  if (candidate.provider === "linkex") {
+    return (
+      typeof candidate.shareToken === "string" &&
+      candidate.shareToken.trim().length > 0 &&
+      typeof candidate.fileId === "string" &&
+      candidate.fileId.trim().length > 0
+    );
+  }
+
+  if (candidate.provider === "ecloud") {
+    return (
+      typeof candidate.linkId === "string" &&
+      candidate.linkId.trim().length > 0
+    );
+  }
+
+  return false;
 }
 
 /** そのまま再生・ダウンロードに使える直リンクURL（mediaUrl）があるか */
@@ -42,7 +58,11 @@ export function hasResolvableMedia(
 
 /** mediaSource を一意に表すキー（キューID・重複判定用。URLは含まない） */
 export function getMediaSourceKey(source: MediaSource): string {
-  return `${source.provider}:${source.shareToken.trim()}:${source.fileId.trim()}`;
+  if (source.provider === "ecloud") {
+    return `ecloud:${source.linkId.trim()}`;
+  }
+
+  return `linkex:${source.shareToken.trim()}:${source.fileId.trim()}`;
 }
 
 /**
