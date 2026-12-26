@@ -13,17 +13,23 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useTheme } from "@/hooks/use-theme";
 import {
+  LINKEX_DESKTOP_USER_AGENT,
   LINKEX_USER_CACHE_KEY,
+  LINKEX_WEB_LOGIN_URL,
   isLinkexWebOrigin,
   parseLinkexAuthMessage,
   type LinkexAuth,
 } from "@/lib/linkex-auth-rules";
 import { saveLinkexAuth } from "@/lib/linkex-auth";
 
-const LINKEX_LOGIN_URL = "https://www.linkex.io/";
-
 /**
- * ログイン URL。WebView は incognito（非永続ストレージ）で開くため、
+ * ログイン URL は `https://www.linkex.io/login`（LINKEX_WEB_LOGIN_URL）。
+ * トップページの「Web版」ボタンは遷移せずその場でログインモーダルを開くだけで、
+ * iPhone UA ではボタン自体が描画されない。`/login` は同じモーダルを直接開くので、
+ * ボタンを探さずにログイン画面から始められる（ログイン後は同じオリジンの
+ * `/drive/all?source=linkex_official` へ遷移する）。
+ *
+ * WebView は incognito（非永続ストレージ）で開くため、
  * 前回の Cookie / localStorage（古いトークン）は残らない。
  * → 「再ログイン」でも古いトークンを検出して即座に閉じてしまうことがなく、
  *   アプリ側のログアウト（linkex-auth.json の削除）だけで状態が揃う。
@@ -294,7 +300,11 @@ export function LinkexLoginModal({
           <WebView
             key={reloadKey}
             ref={webViewRef}
-            source={{ uri: LINKEX_LOGIN_URL }}
+            source={{ uri: LINKEX_WEB_LOGIN_URL }}
+            // Linkex は UA だけでモバイル表示に切り替える（画面幅は見ない）。
+            // iPhone UA のままだとログインモーダルを閉じたあとに再び開く入口
+            // （「Web版」ボタン）が消えるため、デスクトップ UA を名乗る。
+            userAgent={LINKEX_DESKTOP_USER_AGENT}
             style={[styles.webView, { backgroundColor: theme.background }]}
             // 前回の Cookie / localStorage を使い回さない（古いトークンの残留を防ぐ）
             incognito
