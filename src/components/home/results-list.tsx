@@ -95,6 +95,7 @@ type ListRowProps = {
   selectionMode: boolean;
   highlightColor: string;
   onPress: (item: ScrapedItem) => void;
+  onDownloadItem: (item: ScrapedItem) => void;
   titleModifiers: Modifiers;
   subModifiers: Modifiers;
 };
@@ -106,6 +107,7 @@ const ListRow = memo(
     selectionMode,
     highlightColor,
     onPress,
+    onDownloadItem,
     titleModifiers,
     subModifiers,
   }: ListRowProps) {
@@ -129,6 +131,7 @@ const ListRow = memo(
           radius={8}
           selectionMode={selectionMode}
           selected={selected}
+          onDownloadItem={onDownloadItem}
         />
         <VStack alignment="leading" spacing={2} modifiers={LIST_TEXT_COLUMN}>
           <SwiftText modifiers={titleModifiers}>{item.title}</SwiftText>
@@ -145,6 +148,7 @@ const ListRow = memo(
     prev.selectionMode === next.selectionMode &&
     prev.highlightColor === next.highlightColor &&
     prev.onPress === next.onPress &&
+    prev.onDownloadItem === next.onDownloadItem &&
     prev.titleModifiers === next.titleModifiers &&
     prev.subModifiers === next.subModifiers
 );
@@ -156,6 +160,7 @@ type GridRowProps = {
   selectedIds: ReadonlySet<string>;
   highlightColor: string;
   onPress: (item: ScrapedItem) => void;
+  onDownloadItem: (item: ScrapedItem) => void;
   tileTitleModifiers: Modifiers;
 };
 
@@ -167,6 +172,7 @@ const GridRowView = memo(
     selectedIds,
     highlightColor,
     onPress,
+    onDownloadItem,
     tileTitleModifiers,
   }: GridRowProps) {
     const spacerModifiers = useMemo(
@@ -184,6 +190,7 @@ const GridRowView = memo(
             selectionMode={selectionMode}
             highlightColor={highlightColor}
             onPress={onPress}
+            onDownloadItem={onDownloadItem}
             titleModifiers={tileTitleModifiers}
           />
         ))}
@@ -194,6 +201,7 @@ const GridRowView = memo(
   (prev, next) =>
     prev.tileSize === next.tileSize &&
     prev.onPress === next.onPress &&
+    prev.onDownloadItem === next.onDownloadItem &&
     prev.tileTitleModifiers === next.tileTitleModifiers &&
     prev.selectionMode === next.selectionMode &&
     prev.selectedIds === next.selectedIds &&
@@ -209,6 +217,7 @@ type GridTileProps = {
   selectionMode: boolean;
   highlightColor: string;
   onPress: (item: ScrapedItem) => void;
+  onDownloadItem: (item: ScrapedItem) => void;
   titleModifiers: Modifiers;
 };
 
@@ -219,6 +228,7 @@ const GridTile = memo(function GridTile({
   selectionMode,
   highlightColor,
   onPress,
+  onDownloadItem,
   titleModifiers,
 }: GridTileProps) {
   const thumbSize = useMemo<Size>(() => {
@@ -246,6 +256,7 @@ const GridTile = memo(function GridTile({
         radius={16}
         selectionMode={selectionMode}
         selected={selected}
+        onDownloadItem={onDownloadItem}
       />
       <SwiftText modifiers={titleModifiers}>{item.title}</SwiftText>
     </VStack>
@@ -266,6 +277,8 @@ type Props = {
   selectedIds: ReadonlySet<string>;
   onSelectItem: (item: ScrapedItem) => void; // 親側で useCallback 推奨
   onToggleSelect: (item: ScrapedItem) => void; // 選択モード中のタップ
+  /** 長押しメニューの「動画をダウンロード」 */
+  onDownloadItem: (item: ScrapedItem) => void;
 };
 
 export function ResultsList({
@@ -278,6 +291,7 @@ export function ResultsList({
   selectedIds,
   onSelectItem,
   onToggleSelect,
+  onDownloadItem,
 }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const colorScheme = useColorScheme();
@@ -342,12 +356,14 @@ export function ResultsList({
         selectionMode={selectionMode}
         highlightColor={theme.backgroundSelected}
         onPress={itemPress}
+        onDownloadItem={onDownloadItem}
         titleModifiers={titleModifiers}
         subModifiers={subModifiers}
       />
     ),
     [
       itemPress,
+      onDownloadItem,
       titleModifiers,
       subModifiers,
       selectionMode,
@@ -365,11 +381,13 @@ export function ResultsList({
         selectedIds={selectedIds}
         highlightColor={theme.backgroundSelected}
         onPress={itemPress}
+        onDownloadItem={onDownloadItem}
         tileTitleModifiers={tileTitleModifiers}
       />
     ),
     [
       itemPress,
+      onDownloadItem,
       tileSize,
       tileTitleModifiers,
       selectionMode,

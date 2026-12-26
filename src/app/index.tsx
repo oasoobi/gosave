@@ -235,6 +235,30 @@ export default function HomeScreen() {
     exitSelectionMode();
   }, [addDownloads, exitSelectionMode, items, queue, selectedIds]);
 
+  // 長押しメニューからの単体ダウンロード。一括ダウンロードと同じ対象判定・重複チェックを通す。
+  const handleDownloadItem = useCallback(
+    (item: ScrapedItem) => {
+      const plan = planHomeDownload(
+        [item],
+        new Set([item.id]),
+        getActiveDownloadUrls(queue),
+      );
+
+      if (plan.targets.length === 0) {
+        Alert.alert(
+          "ダウンロード",
+          plan.skippedAlreadyQueued > 0
+            ? "すでにダウンロードキューにあります。"
+            : formatBulkDownloadConfirmMessage(plan),
+        );
+        return;
+      }
+
+      addDownloads(plan.targets);
+    },
+    [addDownloads, queue],
+  );
+
   // ----------------------------------------
   // 一括共有（全件ダウンロードしてから共有シートを1回だけ開く。
   // 一時ファイルはこのセッションの一時ディレクトリだけ必ず削除する）
@@ -397,6 +421,7 @@ export default function HomeScreen() {
         selectedIds={selectedIds}
         onSelectItem={openItem}
         onToggleSelect={handleToggleSelect}
+        onDownloadItem={handleDownloadItem}
       />
 
       {!isSelecting && (
