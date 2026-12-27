@@ -3,6 +3,13 @@ import { cancel as cancelFFmpeg, execute } from "munim-ffmpeg";
 
 import type { DownloadProgress } from "./download";
 import {
+  HLS_SEGMENT_STALL_TIMEOUT_MS,
+  isAbortError,
+  retryWithBackoff,
+  runStallGuardedAttempt,
+  StallTimeoutError,
+} from "./download-resilience";
+import {
   buildConcatListContent,
   type HlsDownloadPlan,
 } from "./hls";
@@ -61,83 +68,73 @@ function throwIfAborted(options: {
   }
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(createAbortError());
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", handleAbort);
-      resolve();
-    }, ms);
-
-    function handleAbort() {
-      clearTimeout(timer);
-      reject(createAbortError());
-    }
-
-    signal.addEventListener("abort", handleAbort, { once: true });
-  });
-}
-
 async function downloadSegmentPart(
   part: SegmentPart,
   options: HlsParallelDownloadOptions,
   maxRetries: number
 ): Promise<void> {
-  let lastError: unknown;
+  try {
+    await retryWithBackoff(
+      {
+        maxRetries,
+        retryDelayMs: HLS_RETRY_DELAY_MS,
+        externalSignal: options.signal,
+        isCancelled: options.isCancelled,
+        onRetry: ({ attempt, maxRetries: total, error }) => {
+          options.onLog?.(
+            error instanceof StallTimeoutError
+              ? `[HLS] stall timeout, retrying ${attempt}/${total}: ${part.label}`
+              : `[HLS] retry ${attempt}/${total}: ${part.label}`
+          );
+        },
+      },
+      async () => {
+        await runStallGuardedAttempt(
+          {
+            stallTimeoutMs: HLS_SEGMENT_STALL_TIMEOUT_MS,
+            externalSignal: options.signal,
+            isCancelled: options.isCancelled,
+          },
+          async ({ signal, reportBytes }) => {
+            try {
+              if (part.file.exists) {
+                part.file.delete();
+              }
+            } catch {
+              // 失敗ファイルの削除に失敗しても、再試行/クリーンアップで上書きされる
+            }
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    throwIfAborted(options);
+            // foreground セッションで取得する: 一時ファイルはこの動画の処理中だけ
+            // 必要で、キャンセル時の停止とクリーンアップを確実にするため。
+            // onProgress で進捗を監視し、無進捗（ストール）が続いたら
+            // HLS_SEGMENT_STALL_TIMEOUT_MS でその試行だけを打ち切って再試行する
+            // （回線変更で死んだ接続が 4 並列のワーカー枠を塞ぎ続けないように）。
+            const task = File.createDownloadTask(part.url, part.file, {
+              headers: options.headers,
+              signal,
+              sessionType: "foreground",
+              onProgress: ({ bytesWritten }) => {
+                reportBytes(bytesWritten);
+              },
+            });
 
-    try {
-      if (part.file.exists) {
-        part.file.delete();
-      }
-
-      // foreground セッションで取得する: 一時ファイルはこの動画の処理中だけ
-      // 必要で、キャンセル時の停止とクリーンアップを確実にするため。
-      const task = File.createDownloadTask(part.url, part.file, {
-        headers: options.headers,
-        signal: options.signal,
-        sessionType: "foreground",
-      });
-
-      await task.downloadAsync();
-
-      return;
-    } catch (error) {
-      if (isAborted(options)) {
-        throw createAbortError();
-      }
-
-      lastError = error;
-
-      try {
-        if (part.file.exists) {
-          part.file.delete();
-        }
-      } catch {
-        // 失敗ファイルの削除に失敗しても、再試行/クリーンアップで上書きされる
-      }
-
-      if (attempt < maxRetries) {
-        options.onLog?.(
-          `[HLS] retry ${attempt + 1}/${maxRetries}: ${part.label}`
+            await task.downloadAsync();
+          }
         );
-        await sleep(HLS_RETRY_DELAY_MS * (attempt + 1), options.signal);
       }
+    );
+  } catch (error) {
+    if (isAborted(options) || isAbortError(error)) {
+      throw createAbortError();
     }
+
+    const message =
+      error instanceof Error
+        ? error.message
+        : String(error ?? "unknown error");
+
+    throw new Error(`Failed to download ${part.label}: ${message}`);
   }
-
-  const message =
-    lastError instanceof Error
-      ? lastError.message
-      : String(lastError ?? "unknown error");
-
-  throw new Error(`Failed to download ${part.label}: ${message}`);
 }
 
 async function concatenateFiles(
